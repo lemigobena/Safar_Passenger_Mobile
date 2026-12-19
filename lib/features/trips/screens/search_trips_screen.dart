@@ -1,122 +1,515 @@
 import 'package:flutter/material.dart';
-import '../../../core/theme/app_theme.dart';
-import '../../trips/models/trip_model.dart';
-import '../../trips/services/trip_service.dart';
-import '../../reservations/screens/seat_selection_screen.dart';
 
+import '../../../core/l10n/app_strings.dart';
+import '../../../core/l10n/locale_controller.dart';
+import '../../../core/theme/app_theme.dart';
+import '../../../shared/widgets/empty_retry_view.dart';
+import '../../../shared/widgets/loading_indicator.dart';
+import '../../../shared/widgets/primary_button.dart';
+import '../../../shared/widgets/ussd_offline_banner.dart';
+import '../../reservations/screens/seat_selection_screen.dart';
+import '../models/trip_model.dart';
+import '../services/trip_service.dart';
+import '../widgets/trip_timeline_card.dart';
+import '../widgets/ussd_fallback_sheet.dart';
+import 'request_trip_screen.dart';
+import 'trip_details_screen.dart';
+
+/// `Passenger / 03 Search Trips` screen with corridor pickers, date picker,
+/// `*842#` banner, `Card/TripTimeline` results, offline cache banner, and
+/// empty-state routing to `07 Request a Trip`.
 class SearchTripsScreen extends StatefulWidget {
   final void Function(String route, int seatNo, int amountEtb) onBooked;
+  final TripService? tripService;
+  final LocaleController? localeController;
+  final ValueChanged<TripModel>? onSelectTrip;
+  final String? defaultPhone;
 
-  const SearchTripsScreen({super.key, required this.onBooked});
+  const SearchTripsScreen({
+    super.key,
+    required this.onBooked,
+    this.tripService,
+    this.localeController,
+    this.onSelectTrip,
+    this.defaultPhone,
+  });
 
   @override
   State<SearchTripsScreen> createState() => _SearchTripsScreenState();
 }
 
 class _SearchTripsScreenState extends State<SearchTripsScreen> {
-  String _query = '';
+  static const List<String> _fallbackOrigins = [
+    'Addis Ababa (Mercato)',
+    'Addis Ababa (Autobus Tera)',
+    'Hawassa',
+    'Adama',
+    'Bahir Dar',
+  ];
+
+  static const List<String> _fallbackDestinations = [
+    'Hawassa',
+    'Adama',
+    'Bahir Dar',
+    'Jimma',
+    'Mekelle',
+    'Dire Dawa',
+  ];
+
+  late final LocaleController _fallbackLocale = LocaleController();
+  LocaleController get _localeCtrl => widget.localeController ?? _fallbackLocale;
+
+  String _origin = 'Addis Ababa (Mercato)';
+  String _destination = '';
+  DateTime? _selectedDate;
+  List<RouteModel> _routes = const [];
+  List<TripModel> _trips = TripService.mockTrips;
+  bool _isLoading = false;
+  bool _isOffline = false;
+  DateTime? _syncedAt;
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.tripService != null) {
+      _loadInitial();
+    } else {
+      _trips = _filterTrips(TripService.mockTrips);
+    }
+  }
+
+  Future<void> _loadInitial() async {
+    await Future.wait([_fetchRoutes(), _search()]);
+  }
+
+  Future<void> _fetchRoutes() async {
+    try {
+      final routes = await widget.tripService?.fetchRoutes() ?? const [];
+      if (mounted && routes.isNotEmpty) {
+        setState(() => _routes = routes);
+      }
+    } catch (_) {
+      // Fall back to preset Ethiopian corridors when offline.
+    }
+  }
+
+  Future<void> _search() async {
+    final service = widget.tripService;
+    if (service == null) {
+      setState(() => _trips = _filterTrips(TripService.mockTrips));
+      return;
+    }
+
+    setState(() => _isLoading = true);
+    try {
+      final originQuery = _normalizeCityQuery(_origin);
+      final destQuery = _normalizeCityQuery(_destination);
+      final res = await service.searchTrips(
+        origin: originQuery.isEmpty ? null : originQuery,
+        destination: destQuery.isEmpty ? null : destQuery,
+        date: _selectedDate,
+      );
+      if (!mounted) return;
+      setState(() {
+        _trips = res.trips;
+        _isOffline = res.isOffline;
+        _syncedAt = res.syncedAt;
+      });
+    } finally {
+      if (mounted) setState(() => _isLoading = false);
+    }
+  }
+
+  String _normalizeCityQuery(String value) {
+    final idx = value.indexOf('(');
+    return (idx > 0 ? value.substring(0, idx) : value).trim();
+  }
+
+  List<TripModel> _filterTrips(List<TripModel> source) {
+    final o = _normalizeCityQuery(_origin).toLowerCase();
+    final d = _normalizeCityQuery(_destination).toLowerCase();
+    return source.where((t) {
+      final originOk = o.isEmpty ||
+          t.origin.toLowerCase().contains(o) ||
+          t.originStationName.toLowerCase().contains(o);
+      final destOk = d.isEmpty ||
+          t.destination.toLowerCase().contains(d) ||
+          t.destinationStationName.toLowerCase().contains(d);
+      return originOk && destOk;
+    }).toList();
+  }
+
+  void _swapCorridor() {
+    setState(() {
+      final prevOrigin = _origin;
+      _origin = _destination;
+      _destination = prevOrigin;
+    });
+    _search();
+  }
+
+  Future<void> _pickCorridor({required bool isOrigin}) async {
+    final s = _localeCtrl.strings;
+    final options = <String>{
+      if (isOrigin) ..._fallbackOrigins else ..._fallbackDestinations,
+      ..._routes.map((r) => isOrigin ? r.origin : r.destination),
+    }.toList()
+      ..sort();
+
+    final picked = await showModalBottomSheet<String>(
+      context: context,
+      showDragHandle: true,
+      builder: (ctx) => SafeArea(
+        child: ListView(
+          shrinkWrap: true,
+          padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
+          children: [
+            Text(
+              isOrigin ? s.originStation : s.destination,
+              style: const TextStyle(
+                fontSize: 17,
+                fontWeight: FontWeight.w800,
+                color: AppTheme.inkPrimary,
+              ),
+            ),
+            const SizedBox(height: 8),
+            ListTile(
+              leading: const Icon(Icons.clear_all_rounded, color: AppTheme.inkSecondary),
+              title: const Text('Any'),
+              onTap: () => Navigator.of(ctx).pop(''),
+            ),
+            ...options.map(
+              (city) => ListTile(
+                leading: Icon(
+                  isOrigin
+                      ? Icons.trip_origin_rounded
+                      : Icons.location_on_outlined,
+                  color: AppTheme.primaryTeal,
+                ),
+                title: Text(city, style: const TextStyle(fontWeight: FontWeight.w600)),
+                onTap: () => Navigator.of(ctx).pop(city),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+
+    if (picked != null && mounted) {
+      setState(() {
+        if (isOrigin) {
+          _origin = picked;
+        } else {
+          _destination = picked;
+        }
+      });
+    }
+  }
+
+  Future<void> _pickDate() async {
+    final now = DateTime.now();
+    final picked = await showDatePicker(
+      context: context,
+      initialDate: _selectedDate ?? now,
+      firstDate: DateTime(now.year, now.month, now.day),
+      lastDate: now.add(const Duration(days: 90)),
+    );
+    if (picked != null && mounted) {
+      setState(() => _selectedDate = picked);
+    }
+  }
+
+  String _formatDateLabel(DateTime? dt) {
+    final target = dt ?? DateTime.now();
+    const months = [
+      'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
+      'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec',
+    ];
+    final now = DateTime.now();
+    final isToday = target.year == now.year &&
+        target.month == now.month &&
+        target.day == now.day;
+    final dateStr = '${months[target.month - 1]} ${target.day}, ${target.year}';
+    return isToday ? 'Today, $dateStr' : dateStr;
+  }
+
+  String _formatSyncClock(DateTime? dt) {
+    if (dt == null) return '--:--';
+    final l = dt.toLocal();
+    return '${l.hour.toString().padLeft(2, '0')}:${l.minute.toString().padLeft(2, '0')}';
+  }
+
+  void _openTrip(TripModel trip) {
+    final external = widget.onSelectTrip;
+    if (external != null) {
+      external(trip);
+      return;
+    }
+
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => TripDetailsScreen(
+          trip: trip,
+          localeController: _localeCtrl,
+          tripService: widget.tripService,
+          onSelectSeat: () {
+            Navigator.of(context).push(
+              MaterialPageRoute<void>(
+                builder: (_) => SeatSelectionScreen(
+                  trip: trip,
+                  onConfirm: (seatNo) {
+                    widget.onBooked(
+                      '${trip.origin} → ${trip.destination}',
+                      seatNo,
+                      trip.fareEtb,
+                    );
+                  },
+                ),
+              ),
+            );
+          },
+        ),
+      ),
+    );
+  }
+
+  void _openRequestTrip() {
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => RequestTripScreen(
+          localeController: _localeCtrl,
+          tripService: widget.tripService,
+          routes: _routes,
+          initialOrigin: _origin.isNotEmpty ? _origin : null,
+          initialDestination: _destination.isNotEmpty ? _destination : null,
+          initialDate: _selectedDate,
+        ),
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
-    final trips = TripService.mockTrips.where((t) {
-      final q = _query.trim().toLowerCase();
-      return q.isEmpty ||
-          t.destination.toLowerCase().contains(q) ||
-          t.origin.toLowerCase().contains(q);
-    }).toList();
+    return ListenableBuilder(
+      listenable: _localeCtrl,
+      builder: (context, _) {
+        final s = _localeCtrl.strings;
 
-    return ListView(
-      padding: const EdgeInsets.all(16),
-      children: [
-        Container(
-          padding: const EdgeInsets.all(12),
-          decoration: BoxDecoration(
-            color: const Color(0xFFFEF3C7),
-            borderRadius: BorderRadius.circular(8),
-            border: Border.all(color: const Color(0xFFFCD34D)),
-          ),
-          child: const Text(
-            'Low connectivity? Dial *842# (EN / AM / AO) anytime for USSD booking.',
-            style: TextStyle(color: Color(0xFF92400E), fontWeight: FontWeight.w600, fontSize: 13),
-          ),
-        ),
-        const SizedBox(height: 12),
-        TextField(
-          decoration: InputDecoration(
-            hintText: 'Search destination (e.g., Hawassa, Bahir Dar)',
-            prefixIcon: const Icon(Icons.search),
-            filled: true,
-            fillColor: Colors.white,
-            border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
-          ),
-          onChanged: (v) => setState(() => _query = v),
-        ),
-        const SizedBox(height: 16),
-        ...trips.map((TripModel trip) => Card(
-              margin: const EdgeInsets.only(bottom: 12),
-              child: Padding(
-                padding: const EdgeInsets.all(14),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: [
-                        Text(
-                          '${trip.origin} → ${trip.destination}',
-                          style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
-                        ),
-                        Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
-                          decoration: BoxDecoration(
-                            color: const Color(0xFFDBEAFE),
-                            borderRadius: BorderRadius.circular(999),
-                          ),
-                          child: Text(
-                            trip.status,
-                            style: const TextStyle(color: Color(0xFF1E40AF), fontSize: 12, fontWeight: FontWeight.w700),
-                          ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 6),
-                    Text('Departs ${trip.departureTime} • Plate ${trip.plateNo}'),
-                    const SizedBox(height: 10),
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: [
-                        Text(
-                          '${trip.fareEtb} ETB',
-                          style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800, color: AppTheme.primaryTeal),
-                        ),
-                        SizedBox(
-                          width: 150,
-                          child: ElevatedButton(
-                            onPressed: () {
-                              Navigator.of(context).push(
-                                MaterialPageRoute<void>(
-                                  builder: (_) => SeatSelectionScreen(
-                                    trip: trip,
-                                    onConfirm: (seatNo) {
-                                      widget.onBooked(
-                                        '${trip.origin} → ${trip.destination}',
-                                        seatNo,
-                                        trip.fareEtb,
-                                      );
-                                    },
-                                  ),
-                                ),
-                              );
-                            },
-                            child: Text('Select (${trip.availableSeats} free)'),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ],
+        return RefreshIndicator(
+          color: AppTheme.primaryTeal,
+          onRefresh: _search,
+          child: ListView(
+            physics: const AlwaysScrollableScrollPhysics(),
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
+            children: [
+              UssdOfflineBanner(
+                text: s.offlineDialUssdCompact,
+                onTap: () => showUssdFallbackSheet(
+                  context: context,
+                  strings: s,
+                  tripService: widget.tripService,
+                  defaultPhone: widget.defaultPhone,
                 ),
               ),
-            )),
+              if (_isOffline) ...[
+                const SizedBox(height: 10),
+                UssdOfflineBanner(
+                  variant: UssdBannerVariant.amberSync,
+                  text: s.offlineSynced(_formatSyncClock(_syncedAt)),
+                  trailingText: s.cachedLabel,
+                  onTap: _search,
+                ),
+              ],
+              const SizedBox(height: 12),
+              Card(
+                child: Padding(
+                  padding: const EdgeInsets.all(14),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Text(
+                        s.findIntercityTrip,
+                        style: const TextStyle(
+                          fontSize: 18,
+                          fontWeight: FontWeight.w800,
+                          color: AppTheme.inkPrimary,
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                      Row(
+                        crossAxisAlignment: CrossAxisAlignment.end,
+                        children: [
+                          Expanded(
+                            child: _PickerBox(
+                              label: s.originStation,
+                              value: _origin.isEmpty ? 'Any origin' : _origin,
+                              onTap: () => _pickCorridor(isOrigin: true),
+                            ),
+                          ),
+                          Padding(
+                            padding: const EdgeInsets.only(left: 8, bottom: 2),
+                            child: IconButton.outlined(
+                              tooltip: 'Swap origin and destination',
+                              onPressed: _swapCorridor,
+                              style: IconButton.styleFrom(
+                                minimumSize: const Size(44, 48),
+                                side: const BorderSide(color: AppTheme.borderSlate),
+                                shape: RoundedRectangleBorder(
+                                  borderRadius:
+                                      BorderRadius.circular(AppTheme.radiusControl),
+                                ),
+                              ),
+                              icon: const Icon(
+                                Icons.swap_vert_rounded,
+                                color: AppTheme.primaryTeal,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 10),
+                      _PickerBox(
+                        label: s.destination,
+                        value: _destination.isEmpty
+                            ? 'Any destination'
+                            : _destination,
+                        onTap: () => _pickCorridor(isOrigin: false),
+                      ),
+                      const SizedBox(height: 10),
+                      _PickerBox(
+                        label: s.travelDate,
+                        value: _formatDateLabel(_selectedDate),
+                        trailing: const Icon(
+                          Icons.calendar_today_outlined,
+                          size: 16,
+                          color: AppTheme.inkSecondary,
+                        ),
+                        onTap: _pickDate,
+                      ),
+                      const SizedBox(height: 14),
+                      PrimaryButton(
+                        label: s.searchTrips,
+                        isLoading: _isLoading,
+                        onPressed: _search,
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              const SizedBox(height: 16),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Text(
+                    s.tripsCount(_trips.length),
+                    style: const TextStyle(
+                      fontSize: 16,
+                      fontWeight: FontWeight.w800,
+                      color: AppTheme.inkPrimary,
+                    ),
+                  ),
+                  Flexible(
+                    child: Text(
+                      s.officialMolFares,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w600,
+                        color: AppTheme.inkSecondary,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 10),
+              if (_isLoading && _trips.isEmpty)
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 24),
+                  child: LoadingIndicator(message: s.loading),
+                )
+              else if (_trips.isEmpty)
+                EmptyRetryView(
+                  icon: Icons.directions_bus_outlined,
+                  title: s.noTripsFound,
+                  message: s.requestTripSubtitle,
+                  actionLabel: s.requestTripSubtitle,
+                  onAction: _openRequestTrip,
+                )
+              else
+                ..._trips.map(
+                  (trip) => TripTimelineCard(
+                    trip: trip,
+                    strings: AppStrings(_localeCtrl.locale),
+                    onTap: () => _openTrip(trip),
+                  ),
+                ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+}
+
+class _PickerBox extends StatelessWidget {
+  final String label;
+  final String value;
+  final Widget? trailing;
+  final VoidCallback onTap;
+
+  const _PickerBox({
+    required this.label,
+    required this.value,
+    this.trailing,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          label,
+          style: const TextStyle(
+            fontSize: 12.5,
+            fontWeight: FontWeight.w600,
+            color: AppTheme.inkSecondary,
+          ),
+        ),
+        const SizedBox(height: 4),
+        InkWell(
+          onTap: onTap,
+          borderRadius: BorderRadius.circular(AppTheme.radiusControl),
+          child: Container(
+            width: double.infinity,
+            constraints: const BoxConstraints(minHeight: 48),
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+            decoration: BoxDecoration(
+              color: AppTheme.canvasBg,
+              borderRadius: BorderRadius.circular(AppTheme.radiusControl),
+              border: Border.all(color: AppTheme.borderSlate),
+            ),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    value,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontSize: 14.5,
+                      fontWeight: FontWeight.w600,
+                      color: AppTheme.inkPrimary,
+                    ),
+                  ),
+                ),
+                ?trailing,
+              ],
+            ),
+          ),
+        ),
       ],
     );
   }
