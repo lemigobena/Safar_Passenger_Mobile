@@ -1,94 +1,61 @@
 import 'package:flutter/material.dart';
-import 'core/theme/app_theme.dart';
-import 'features/reservations/models/reservation_model.dart';
-import 'features/reservations/screens/my_tickets_screen.dart';
-import 'features/trips/screens/search_trips_screen.dart';
 
-void main() {
-  runApp(const SafarPassengerApp());
+import 'core/l10n/locale_controller.dart';
+import 'core/network/api_client.dart';
+import 'core/router/app_router.dart';
+import 'core/storage/local_cache.dart';
+import 'core/theme/app_theme.dart';
+import 'features/auth/services/auth_service.dart';
+import 'features/reservations/services/reservation_service.dart';
+import 'features/trips/services/trip_service.dart';
+
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  final cache = await LocalCache.create();
+  final localeController = LocaleController.fromCache(cache);
+  final apiClient = ApiClient(tokenProvider: cache.getToken);
+
+  runApp(
+    SafarPassengerApp(
+      cache: cache,
+      localeController: localeController,
+      authService: AuthService(apiClient: apiClient, cache: cache),
+      tripService: TripService(apiClient: apiClient, cache: cache),
+      reservationService: ReservationService(apiClient: apiClient, cache: cache),
+    ),
+  );
 }
 
 class SafarPassengerApp extends StatelessWidget {
-  const SafarPassengerApp({super.key});
+  final LocalCache? cache;
+  final LocaleController? localeController;
+  final AuthService? authService;
+  final TripService? tripService;
+  final ReservationService? reservationService;
+
+  const SafarPassengerApp({
+    super.key,
+    this.cache,
+    this.localeController,
+    this.authService,
+    this.tripService,
+    this.reservationService,
+  });
 
   @override
   Widget build(BuildContext context) {
+    final effectiveLocale = localeController ?? LocaleController();
+
     return MaterialApp(
       title: 'SAFAR Passenger',
       debugShowCheckedModeBanner: false,
       theme: AppTheme.light,
-      home: const PassengerHomeShell(),
-    );
-  }
-}
-
-class PassengerHomeShell extends StatefulWidget {
-  const PassengerHomeShell({super.key});
-
-  @override
-  State<PassengerHomeShell> createState() => _PassengerHomeShellState();
-}
-
-class _PassengerHomeShellState extends State<PassengerHomeShell> {
-  int _tab = 0;
-  String _lang = 'EN';
-  final List<ReservationModel> _tickets = [
-    const ReservationModel(
-      bookingCode: 'SFR-2026-9142',
-      route: 'Addis Ababa → Hawassa',
-      departureTime: '08:30 AM',
-      seatNo: 12,
-      amountEtb: 650,
-      status: 'Paid',
-    ),
-  ];
-
-  @override
-  Widget build(BuildContext context) {
-    final pages = [
-      SearchTripsScreen(
-        onBooked: (route, seatNo, amountEtb) {
-          setState(() {
-            _tickets.insert(
-              0,
-              ReservationModel(
-                bookingCode: 'SFR-2026-${1000 + _tickets.length}',
-                route: route,
-                departureTime: 'Today',
-                seatNo: seatNo,
-                amountEtb: amountEtb,
-                status: 'Paid',
-              ),
-            );
-            _tab = 1;
-          });
-        },
-      ),
-      MyTicketsScreen(tickets: _tickets),
-    ];
-
-    return Scaffold(
-      appBar: AppBar(
-        title: const Text('SAFAR Passenger'),
-        actions: [
-          TextButton(
-            onPressed: () {
-              setState(() {
-                _lang = _lang == 'EN' ? 'AM' : _lang == 'AM' ? 'AO' : 'EN';
-              });
-            },
-            child: Text(_lang, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700)),
-          ),
-        ],
-      ),
-      body: pages[_tab],
-      bottomNavigationBar: NavigationBar(
-        selectedIndex: _tab,
-        onDestinationSelected: (i) => setState(() => _tab = i),
-        destinations: const [
-          NavigationDestination(icon: Icon(Icons.directions_bus_outlined), label: 'Trips'),
-          NavigationDestination(icon: Icon(Icons.confirmation_number_outlined), label: 'My Tickets'),
-        ],
+      home: AppRouter(
+        cache: cache,
+        localeController: effectiveLocale,
+        authService: authService,
+        tripService: tripService,
+        reservationService: reservationService,
       ),
     );
   }
