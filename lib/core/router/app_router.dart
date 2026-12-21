@@ -16,9 +16,9 @@ import '../../features/trips/screens/trip_details_screen.dart';
 import '../../features/trips/services/trip_service.dart';
 import '../../features/trips/widgets/ussd_fallback_sheet.dart';
 import '../../shared/models/user_model.dart';
-import '../../shared/widgets/loading_indicator.dart';
 import '../../shared/widgets/safar_bottom_nav.dart';
 import '../../shared/widgets/safar_top_bar.dart';
+import '../../shared/widgets/splash_screen.dart';
 import '../l10n/app_strings.dart';
 import '../l10n/locale_controller.dart';
 import '../network/api_client.dart';
@@ -41,6 +41,8 @@ class AppRouter extends StatefulWidget {
   final PaymentService? paymentService;
   final UserModel? initialUser;
   final bool initialSkipAuthCheck;
+  final bool showSplash;
+  final Duration splashDuration;
 
   const AppRouter({
     super.key,
@@ -52,6 +54,8 @@ class AppRouter extends StatefulWidget {
     this.paymentService,
     this.initialUser,
     this.initialSkipAuthCheck = false,
+    this.showSplash = false,
+    this.splashDuration = const Duration(milliseconds: 1350),
   });
 
   @override
@@ -60,6 +64,7 @@ class AppRouter extends StatefulWidget {
 
 class _AppRouterState extends State<AppRouter> {
   bool _checkingSession = false;
+  late bool _showingSplash;
   UserModel? _currentUser;
   int _tab = 0;
 
@@ -82,11 +87,26 @@ class _AppRouterState extends State<AppRouter> {
   void initState() {
     super.initState();
     _currentUser = widget.initialUser;
-    if (!widget.initialSkipAuthCheck && _currentUser == null) {
+    _showingSplash = widget.showSplash;
+    if (_showingSplash) {
+      _bootstrapWithSplash();
+    } else if (!widget.initialSkipAuthCheck && _currentUser == null) {
       _restoreSession();
     } else if (_currentUser != null) {
       _refreshTicketsAndRefunds();
     }
+  }
+
+  Future<void> _bootstrapWithSplash() async {
+    final tasks = <Future<void>>[
+      Future<void>.delayed(widget.splashDuration),
+    ];
+    if (!widget.initialSkipAuthCheck && _currentUser == null) {
+      tasks.add(_restoreSession());
+    }
+    await Future.wait(tasks);
+    if (!mounted) return;
+    setState(() => _showingSplash = false);
   }
 
   Future<void> _restoreSession() async {
@@ -260,17 +280,101 @@ class _AppRouterState extends State<AppRouter> {
     return null;
   }
 
-  void _openCancelAndRefund(BuildContext context, ReservationModel ticket) {
-    final refund = _findRefundFor(ticket);
-    Navigator.of(context).push(
-      MaterialPageRoute<void>(
-        builder: (_) => CancellationRefundScreen(
-          ticket: ticket,
-          refund: refund,
-          localeController: widget.localeController,
+  Future<void> _openCancelAndRefund(
+    BuildContext context,
+    ReservationModel ticket,
+  ) async {
+    final existingRefund = _findRefundFor(ticket);
+    if (ticket.isCancelled || existingRefund != null) {
+      Navigator.of(context).push(
+        MaterialPageRoute<void>(
+          builder: (_) => CancellationRefundScreen(
+            ticket: ticket,
+            refund: existingRefund,
+            localeController: widget.localeController,
+          ),
         ),
+      );
+      return;
+    }
+
+    final s = widget.localeController.strings;
+    final resService = widget.reservationService;
+    if (resService?.apiClient == null || ticket.id.isEmpty) {
+      Navigator.of(context).push(
+        MaterialPageRoute<void>(
+          builder: (_) => CancellationRefundScreen(
+            ticket: ticket,
+            refund: existingRefund,
+            localeController: widget.localeController,
+          ),
+        ),
+      );
+      return;
+    }
+
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(s.cancelTrip),
+        content: Text(
+          ticket.isConfirmed
+              ? 'Cancel ticket ${ticket.bookingCode} (Seat S${ticket.seatNo})? Your seat will be released immediately and a refund of ${s.fareText(ticket.amountEtb)} will be marked Refund Pending.'
+              : 'Release held seat S${ticket.seatNo} (${ticket.bookingCode})?',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: Text(s.close),
+          ),
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: Text(
+              s.cancelTrip,
+              style: const TextStyle(color: Color(0xFF991B1B)),
+            ),
+          ),
+        ],
       ),
     );
+
+    if (confirmed != true || !context.mounted) return;
+
+    try {
+      await resService!.cancelReservation(ticket.id);
+      await _refreshTicketsAndRefunds();
+      if (!context.mounted) return;
+
+      final cancelledTicket = ReservationModel(
+        id: ticket.id,
+        tripId: ticket.tripId,
+        bookingCode: ticket.bookingCode,
+        route: ticket.route,
+        origin: ticket.origin,
+        destination: ticket.destination,
+        departureTime: ticket.departureTime,
+        plateNo: ticket.plateNo,
+        seatNo: ticket.seatNo,
+        amountEtb: ticket.amountEtb,
+        status: 'Cancelled',
+        paymentStatus: ticket.isConfirmed ? 'RefundPending' : null,
+      );
+      final updatedRefund = _findRefundFor(ticket);
+      Navigator.of(context).push(
+        MaterialPageRoute<void>(
+          builder: (_) => CancellationRefundScreen(
+            ticket: cancelledTicket,
+            refund: updatedRefund,
+            localeController: widget.localeController,
+          ),
+        ),
+      );
+    } on ApiException catch (e) {
+      if (!context.mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(e.message)),
+      );
+    }
   }
 
   void _openHistoryTicket(BuildContext context, ReservationModel ticket) {
@@ -289,78 +393,91 @@ class _AppRouterState extends State<AppRouter> {
         final s = widget.localeController.strings;
         final locale = widget.localeController.locale;
 
-        if (_checkingSession) {
-          return Scaffold(
-            body: LoadingIndicator(message: s.loading),
+        final Widget rootChild;
+        if (_showingSplash || _checkingSession) {
+          rootChild = SafarSplashScreen(
+            key: const ValueKey('splash'),
+            brandName: s.brandName,
+            subtitle: s.findIntercityTrip,
           );
+        } else {
+          final user = _currentUser;
+          if (user == null) {
+            rootChild = LoginScreen(
+              key: const ValueKey('login'),
+              authService: widget.authService,
+              localeController: widget.localeController,
+              onAuthenticated: _onAuthenticated,
+              onDialUssd: () => _openUssdSheet(context),
+            );
+          } else {
+            final pages = [
+              SearchTripsScreen(
+                tripService: widget.tripService,
+                localeController: widget.localeController,
+                defaultPhone: user.phone,
+                onSelectTrip: (trip) => _openTripFlow(context, trip),
+                onBooked: (route, seatNo, amountEtb) {
+                  setState(() {
+                    _tickets = [
+                      ReservationModel(
+                        bookingCode: 'SFR-2026-${1000 + _tickets.length}',
+                        route: route,
+                        departureTime: 'Today',
+                        seatNo: seatNo,
+                        amountEtb: amountEtb,
+                        status: 'Confirmed',
+                      ),
+                      ..._tickets,
+                    ];
+                    _tab = 1;
+                  });
+                },
+              ),
+              MyTicketsScreen(
+                tickets: _tickets,
+                reservationService: widget.reservationService,
+                localeController: widget.localeController,
+                onCancelTicket: (ticket) => _openCancelAndRefund(context, ticket),
+                onDialUssd: () => _openUssdSheet(context),
+              ),
+              ProfileScreen(
+                user: user,
+                localeController: widget.localeController,
+                historyTickets: _tickets,
+                refunds: _refunds,
+                authService: widget.authService,
+                onUserUpdated: (updated) =>
+                    setState(() => _currentUser = updated),
+                onOpenTicket: (ticket) => _openHistoryTicket(context, ticket),
+                onDialUssd: () => _openUssdSheet(context),
+                onLogout: _logout,
+                onRefresh: _refreshTicketsAndRefunds,
+              ),
+            ];
+
+            rootChild = Scaffold(
+              key: const ValueKey('home'),
+              appBar: SafarTopBar(
+                title: _tab == 2 ? s.profileTitle : null,
+                activeLocale: locale,
+                onLocaleChanged: widget.localeController.setLocale,
+              ),
+              body: IndexedStack(index: _tab, children: pages),
+              bottomNavigationBar: SafarBottomNav(
+                currentIndex: _tab,
+                strings: s,
+                onTap: (i) => setState(() => _tab = i),
+              ),
+            );
+          }
         }
 
-        final user = _currentUser;
-        if (user == null) {
-          return LoginScreen(
-            authService: widget.authService,
-            localeController: widget.localeController,
-            onAuthenticated: _onAuthenticated,
-            onDialUssd: () => _openUssdSheet(context),
-          );
-        }
-
-        final pages = [
-          SearchTripsScreen(
-            tripService: widget.tripService,
-            localeController: widget.localeController,
-            defaultPhone: user.phone,
-            onSelectTrip: (trip) => _openTripFlow(context, trip),
-            onBooked: (route, seatNo, amountEtb) {
-              setState(() {
-                _tickets = [
-                  ReservationModel(
-                    bookingCode: 'SFR-2026-${1000 + _tickets.length}',
-                    route: route,
-                    departureTime: 'Today',
-                    seatNo: seatNo,
-                    amountEtb: amountEtb,
-                    status: 'Confirmed',
-                  ),
-                  ..._tickets,
-                ];
-                _tab = 1;
-              });
-            },
-          ),
-          MyTicketsScreen(
-            tickets: _tickets,
-            reservationService: widget.reservationService,
-            localeController: widget.localeController,
-            onCancelTicket: (ticket) => _openCancelAndRefund(context, ticket),
-            onDialUssd: () => _openUssdSheet(context),
-          ),
-          ProfileScreen(
-            user: user,
-            localeController: widget.localeController,
-            historyTickets: _tickets,
-            refunds: _refunds,
-            authService: widget.authService,
-            onUserUpdated: (updated) => setState(() => _currentUser = updated),
-            onOpenTicket: (ticket) => _openHistoryTicket(context, ticket),
-            onDialUssd: () => _openUssdSheet(context),
-            onLogout: _logout,
-            onRefresh: _refreshTicketsAndRefunds,
-          ),
-        ];
-
-        return Scaffold(
-          appBar: SafarTopBar(
-            title: _tab == 2 ? s.profileTitle : null,
-            activeLocale: locale,
-            onLocaleChanged: widget.localeController.setLocale,
-          ),
-          body: IndexedStack(index: _tab, children: pages),
-          bottomNavigationBar: SafarBottomNav(
-            currentIndex: _tab,
-            strings: s,
-            onTap: (i) => setState(() => _tab = i),
-          ),
+        return AnimatedSwitcher(
+          duration: const Duration(milliseconds: 420),
+          switchInCurve: Curves.easeOutCubic,
+          switchOutCurve: Curves.easeInCubic,
+          child: rootChild,
         );
       },
     );

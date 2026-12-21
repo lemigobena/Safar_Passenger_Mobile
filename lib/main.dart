@@ -24,6 +24,7 @@ Future<void> main() async {
       tripService: TripService(apiClient: apiClient, cache: cache),
       reservationService: ReservationService(apiClient: apiClient, cache: cache),
       paymentService: PaymentService(apiClient: apiClient),
+      showSplash: true,
     ),
   );
 }
@@ -35,6 +36,7 @@ class SafarPassengerApp extends StatelessWidget {
   final TripService? tripService;
   final ReservationService? reservationService;
   final PaymentService? paymentService;
+  final bool showSplash;
 
   const SafarPassengerApp({
     super.key,
@@ -44,6 +46,7 @@ class SafarPassengerApp extends StatelessWidget {
     this.tripService,
     this.reservationService,
     this.paymentService,
+    this.showSplash = false,
   });
 
   @override
@@ -61,6 +64,7 @@ class SafarPassengerApp extends StatelessWidget {
         tripService: tripService,
         reservationService: reservationService,
         paymentService: paymentService,
+        showSplash: showSplash,
       ),
     );
   }
