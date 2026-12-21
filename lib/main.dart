@@ -6,6 +6,7 @@ import 'core/router/app_router.dart';
 import 'core/storage/local_cache.dart';
 import 'core/theme/app_theme.dart';
 import 'features/auth/services/auth_service.dart';
+import 'features/payments/services/payment_service.dart';
 import 'features/reservations/services/reservation_service.dart';
 import 'features/trips/services/trip_service.dart';
 
@@ -22,6 +23,7 @@ Future<void> main() async {
       authService: AuthService(apiClient: apiClient, cache: cache),
       tripService: TripService(apiClient: apiClient, cache: cache),
       reservationService: ReservationService(apiClient: apiClient, cache: cache),
+      paymentService: PaymentService(apiClient: apiClient),
     ),
   );
 }
@@ -32,6 +34,7 @@ class SafarPassengerApp extends StatelessWidget {
   final AuthService? authService;
   final TripService? tripService;
   final ReservationService? reservationService;
+  final PaymentService? paymentService;
 
   const SafarPassengerApp({
     super.key,
@@ -40,6 +43,7 @@ class SafarPassengerApp extends StatelessWidget {
     this.authService,
     this.tripService,
     this.reservationService,
+    this.paymentService,
   });
 
   @override
@@ -56,6 +60,7 @@ class SafarPassengerApp extends StatelessWidget {
         authService: authService,
         tripService: tripService,
         reservationService: reservationService,
+        paymentService: paymentService,
       ),
     );
   }
