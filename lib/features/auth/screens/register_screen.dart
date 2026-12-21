@@ -228,18 +228,21 @@ class _RegisterScreenState extends State<RegisterScreen> {
                                           fontSize: 14,
                                         ),
                                       ),
-                                      GestureDetector(
-                                        onTap: () => Navigator.of(context).maybePop(),
-                                        child: Padding(
-                                          padding: const EdgeInsets.symmetric(vertical: 4),
-                                          child: Text(
-                                            s.signInTitle,
-                                            style: const TextStyle(
-                                              color: AppTheme.primaryTeal,
-                                              fontSize: 14,
-                                              fontWeight: FontWeight.w800,
-                                              decoration: TextDecoration.underline,
-                                              decorationColor: AppTheme.primaryTeal,
+                                      MouseRegion(
+                                        cursor: SystemMouseCursors.click,
+                                        child: GestureDetector(
+                                          onTap: () => Navigator.of(context).maybePop(),
+                                          child: Padding(
+                                            padding: const EdgeInsets.symmetric(vertical: 4),
+                                            child: Text(
+                                              s.signInTitle,
+                                              style: const TextStyle(
+                                                color: AppTheme.primaryTeal,
+                                                fontSize: 14,
+                                                fontWeight: FontWeight.w800,
+                                                decoration: TextDecoration.underline,
+                                                decorationColor: AppTheme.primaryTeal,
+                                              ),
                                             ),
                                           ),
                                         ),

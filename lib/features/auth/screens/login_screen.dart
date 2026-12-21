@@ -11,7 +11,9 @@ import '../services/auth_service.dart';
 import '../widgets/login_lockout_view.dart';
 import 'register_screen.dart';
 
-/// `Passenger / 01 Login` (plus `10 Login Lockout` state on `403 ACCOUNT_LOCKED`).
+/// Unified `01 Login` ↔ `02 Register` auth screen that smoothly morphs
+/// between Sign in and Sign up in place while keeping the wavy `#0F5C53`
+/// hero header, brand bar, and language switcher anchored.
 class LoginScreen extends StatefulWidget {
   final AuthService? authService;
   final LocaleController localeController;
@@ -19,6 +21,7 @@ class LoginScreen extends StatefulWidget {
   final String? initialPhone;
   final VoidCallback? onDialUssd;
   final DateTime? initialLockedUntil;
+  final bool initialSignUp;
 
   const LoginScreen({
     super.key,
@@ -28,6 +31,7 @@ class LoginScreen extends StatefulWidget {
     this.initialPhone,
     this.onDialUssd,
     this.initialLockedUntil,
+    this.initialSignUp = false,
   });
 
   @override
@@ -35,6 +39,8 @@ class LoginScreen extends StatefulWidget {
 }
 
 class _LoginScreenState extends State<LoginScreen> {
+  late bool _isSignUp;
+  final TextEditingController _nameCtrl = TextEditingController();
   late final TextEditingController _phoneCtrl;
   final TextEditingController _passwordCtrl = TextEditingController();
   bool _obscurePassword = true;
@@ -44,9 +50,13 @@ class _LoginScreenState extends State<LoginScreen> {
   int _localFailedAttempts = 0;
   DateTime? _lockedUntil;
 
+  static const Duration _morphDuration = Duration(milliseconds: 420);
+  static const Curve _morphCurve = Curves.easeInOutCubic;
+
   @override
   void initState() {
     super.initState();
+    _isSignUp = widget.initialSignUp;
     final savedPhone =
         widget.initialPhone ?? widget.authService?.cache?.getRememberedPhone();
     _phoneCtrl = TextEditingController(
@@ -57,23 +67,38 @@ class _LoginScreenState extends State<LoginScreen> {
 
   @override
   void dispose() {
+    _nameCtrl.dispose();
     _phoneCtrl.dispose();
     _passwordCtrl.dispose();
     super.dispose();
+  }
+
+  void _toggleMode(bool toSignUp) {
+    if (_isSignUp == toSignUp || _isLoading) return;
+    FocusScope.of(context).unfocus();
+    setState(() {
+      _isSignUp = toSignUp;
+      _errorMessage = null;
+    });
   }
 
   Future<void> _submit() async {
     final s = widget.localeController.strings;
     FocusScope.of(context).unfocus();
 
+    final name = _nameCtrl.text.trim();
     final phone = _phoneCtrl.text.trim();
     final password = _passwordCtrl.text;
 
+    if (_isSignUp && name.length < 2) {
+      setState(() => _errorMessage = s.requiredNameError);
+      return;
+    }
     if (!AuthService.isValidEthiopianPhone(phone)) {
       setState(() => _errorMessage = s.invalidPhoneError);
       return;
     }
-    if (password.isEmpty) {
+    if (_isSignUp ? password.length < 8 : password.isEmpty) {
       setState(() => _errorMessage = s.invalidPasswordError);
       return;
     }
@@ -87,11 +112,18 @@ class _LoginScreenState extends State<LoginScreen> {
     });
 
     try {
-      final session = await service.login(
-        phone: phone,
-        password: password,
-        rememberMe: _rememberMe,
-      );
+      final session = _isSignUp
+          ? await service.register(
+              name: name,
+              phone: phone,
+              password: password,
+              preferredLang: widget.localeController.locale.code,
+            )
+          : await service.login(
+              phone: phone,
+              password: password,
+              rememberMe: _rememberMe,
+            );
       _localFailedAttempts = 0;
       if (!mounted) return;
       widget.onAuthenticated(session);
@@ -163,18 +195,27 @@ class _LoginScreenState extends State<LoginScreen> {
     );
   }
 
-  void _openRegister() {
-    Navigator.of(context).push(
-      MaterialPageRoute<void>(
-        builder: (_) => RegisterScreen(
-          authService: widget.authService,
-          localeController: widget.localeController,
-          onAuthenticated: (session) {
-            Navigator.of(context).pop();
-            widget.onAuthenticated(session);
-          },
-        ),
-      ),
+  Widget _morphSlot({required bool visible, required Widget child}) {
+    return AnimatedSize(
+      duration: _morphDuration,
+      curve: _morphCurve,
+      alignment: Alignment.topCenter,
+      child: visible
+          ? TweenAnimationBuilder<double>(
+              key: const ValueKey('slot-on'),
+              duration: _morphDuration,
+              curve: _morphCurve,
+              tween: Tween<double>(begin: 0, end: 1),
+              builder: (_, value, c) => Opacity(
+                opacity: value,
+                child: Transform.translate(
+                  offset: Offset(0, (1 - value) * -10),
+                  child: c,
+                ),
+              ),
+              child: child,
+            )
+          : const SizedBox.shrink(key: ValueKey('slot-off')),
     );
   }
 
@@ -207,44 +248,106 @@ class _LoginScreenState extends State<LoginScreen> {
               return SingleChildScrollView(
                 child: ConstrainedBox(
                   constraints: BoxConstraints(minHeight: constraints.maxHeight),
-                  child: IntrinsicHeight(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        WavyHeroHeader(
-                          headline: s.signInTitle,
-                          activeLocale: locale,
-                          onLocaleChanged: widget.localeController.setLocale,
-                        ),
-                        Expanded(
-                          child: Padding(
-                            padding: const EdgeInsets.fromLTRB(24, 24, 24, 20),
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          // Stationary wavy hero header — only the headline morphs!
+                          WavyHeroHeader(
+                            headline: _isSignUp ? s.signUpTitle : s.signInTitle,
+                            activeLocale: locale,
+                            onLocaleChanged: widget.localeController.setLocale,
+                          ),
+                          Padding(
+                            padding: const EdgeInsets.fromLTRB(24, 22, 24, 20),
                             child: Column(
                               crossAxisAlignment: CrossAxisAlignment.stretch,
                               children: [
-                                Text(
-                                  s.welcomeBack,
-                                  textAlign: TextAlign.center,
-                                  style: const TextStyle(
-                                    fontSize: 26,
-                                    fontWeight: FontWeight.w800,
-                                    color: AppTheme.primaryTeal,
-                                    letterSpacing: -0.3,
+                                AnimatedSwitcher(
+                                  duration: _morphDuration,
+                                  switchInCurve: _morphCurve,
+                                  switchOutCurve: _morphCurve,
+                                  transitionBuilder: (child, anim) =>
+                                      FadeTransition(
+                                    opacity: anim,
+                                    child: SlideTransition(
+                                      position: Tween<Offset>(
+                                        begin: const Offset(0, 0.25),
+                                        end: Offset.zero,
+                                      ).animate(anim),
+                                      child: child,
+                                    ),
+                                  ),
+                                  child: Text(
+                                    _isSignUp ? s.heyWelcome : s.welcomeBack,
+                                    key: ValueKey(
+                                      _isSignUp ? 'welcome-up' : 'welcome-in',
+                                    ),
+                                    textAlign: TextAlign.center,
+                                    style: const TextStyle(
+                                      fontSize: 26,
+                                      fontWeight: FontWeight.w800,
+                                      color: AppTheme.primaryTeal,
+                                      letterSpacing: -0.3,
+                                    ),
                                   ),
                                 ),
-                                const SizedBox(height: 24),
+                                const SizedBox(height: 22),
                                 if (_errorMessage != null) ...[
                                   _AuthErrorBanner(message: _errorMessage!),
                                   const SizedBox(height: 16),
                                 ],
+                                _morphSlot(
+                                  visible: _isSignUp,
+                                  child: Padding(
+                                    padding: const EdgeInsets.only(bottom: 18),
+                                    child: _UnderlineTextField(
+                                      label: s.fullName,
+                                      icon: Icons.person_outline_rounded,
+                                      hint: s.fullNameHint,
+                                      controller: _nameCtrl,
+                                    ),
+                                  ),
+                                ),
                                 _UnderlinePhoneField(
                                   label: s.phoneNumber,
                                   controller: _phoneCtrl,
                                 ),
-                                const SizedBox(height: 22),
+                                _morphSlot(
+                                  visible: _isSignUp,
+                                  child: Padding(
+                                    padding: const EdgeInsets.only(top: 18),
+                                    child: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
+                                        Text(
+                                          s.appLanguage,
+                                          style: const TextStyle(
+                                            fontSize: 13,
+                                            fontWeight: FontWeight.w600,
+                                            color: AppTheme.inkSecondary,
+                                          ),
+                                        ),
+                                        const SizedBox(height: 10),
+                                        LanguageSelectorCards(
+                                          activeLocale: locale,
+                                          onChanged:
+                                              widget.localeController.setLocale,
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(height: 20),
                                 _UnderlinePasswordField(
                                   label: s.password,
-                                  hint: s.enterPasswordHint,
+                                  hint: _isSignUp
+                                      ? s.passwordMinHint
+                                      : s.enterPasswordHint,
                                   controller: _passwordCtrl,
                                   obscureText: _obscurePassword,
                                   onToggleObscure: () => setState(
@@ -252,65 +355,94 @@ class _LoginScreenState extends State<LoginScreen> {
                                   ),
                                   onSubmitted: (_) => _submit(),
                                 ),
-                                const SizedBox(height: 14),
-                                Wrap(
-                                  alignment: WrapAlignment.spaceBetween,
-                                  crossAxisAlignment: WrapCrossAlignment.center,
-                                  spacing: 8,
-                                  children: [
-                                    InkWell(
-                                      onTap: () => setState(
-                                        () => _rememberMe = !_rememberMe,
-                                      ),
-                                      borderRadius: BorderRadius.circular(6),
-                                      child: Row(
-                                        mainAxisSize: MainAxisSize.min,
-                                        children: [
-                                          SizedBox(
-                                            width: 24,
-                                            height: 24,
-                                            child: Checkbox(
-                                              value: _rememberMe,
-                                              onChanged: (v) => setState(
-                                                () => _rememberMe = v ?? true,
+                                _morphSlot(
+                                  visible: !_isSignUp,
+                                  child: Padding(
+                                    padding: const EdgeInsets.only(top: 14),
+                                    child: Wrap(
+                                      alignment: WrapAlignment.spaceBetween,
+                                      crossAxisAlignment:
+                                          WrapCrossAlignment.center,
+                                      spacing: 8,
+                                      children: [
+                                        MouseRegion(
+                                          cursor: SystemMouseCursors.click,
+                                          child: InkWell(
+                                            onTap: () => setState(
+                                              () => _rememberMe = !_rememberMe,
+                                            ),
+                                            borderRadius:
+                                                BorderRadius.circular(6),
+                                            child: Row(
+                                              mainAxisSize: MainAxisSize.min,
+                                              children: [
+                                                SizedBox(
+                                                  width: 24,
+                                                  height: 24,
+                                                  child: Checkbox(
+                                                    value: _rememberMe,
+                                                    onChanged: (v) => setState(
+                                                      () => _rememberMe =
+                                                          v ?? true,
+                                                    ),
+                                                  ),
+                                                ),
+                                                const SizedBox(width: 8),
+                                                Text(
+                                                  s.rememberMe,
+                                                  style: const TextStyle(
+                                                    color:
+                                                        AppTheme.inkSecondary,
+                                                    fontSize: 14,
+                                                    fontWeight: FontWeight.w500,
+                                                  ),
+                                                ),
+                                              ],
+                                            ),
+                                          ),
+                                        ),
+                                        MouseRegion(
+                                          cursor: SystemMouseCursors.click,
+                                          child: TextButton(
+                                            onPressed: _showOtpPlaceholder,
+                                            style: TextButton.styleFrom(
+                                              padding:
+                                                  const EdgeInsets.symmetric(
+                                                horizontal: 6,
+                                                vertical: 4,
+                                              ),
+                                            ),
+                                            child: Text(
+                                              s.otpReset,
+                                              style: const TextStyle(
+                                                color: AppTheme.primaryTeal,
+                                                fontWeight: FontWeight.w700,
+                                                fontSize: 14,
                                               ),
                                             ),
                                           ),
-                                          const SizedBox(width: 8),
-                                          Text(
-                                            s.rememberMe,
-                                            style: const TextStyle(
-                                              color: AppTheme.inkSecondary,
-                                              fontSize: 14,
-                                              fontWeight: FontWeight.w500,
-                                            ),
-                                          ),
-                                        ],
-                                      ),
-                                    ),
-                                    TextButton(
-                                      onPressed: _showOtpPlaceholder,
-                                      style: TextButton.styleFrom(
-                                        padding: const EdgeInsets.symmetric(
-                                          horizontal: 6,
-                                          vertical: 4,
                                         ),
-                                      ),
-                                      child: Text(
-                                        s.otpReset,
-                                        style: const TextStyle(
-                                          color: AppTheme.primaryTeal,
-                                          fontWeight: FontWeight.w700,
-                                          fontSize: 14,
-                                        ),
-                                      ),
+                                      ],
                                     ),
-                                  ],
+                                  ),
                                 ),
-                                const Spacer(),
-                                const SizedBox(height: 24),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
+                      Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Padding(
+                            padding: const EdgeInsets.fromLTRB(24, 12, 24, 18),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
                                 PrimaryButton(
-                                  label: s.signInTitle,
+                                  label: _isSignUp
+                                      ? s.createAccount
+                                      : s.signInTitle,
                                   isLoading: _isLoading,
                                   onPressed: _submit,
                                 ),
@@ -320,24 +452,36 @@ class _LoginScreenState extends State<LoginScreen> {
                                   crossAxisAlignment: WrapCrossAlignment.center,
                                   children: [
                                     Text(
-                                      s.noAccount,
+                                      _isSignUp
+                                          ? s.alreadyHaveAccount
+                                          : s.noAccount,
                                       style: const TextStyle(
                                         color: AppTheme.inkSecondary,
                                         fontSize: 14,
                                       ),
                                     ),
-                                    GestureDetector(
-                                      onTap: _openRegister,
-                                      child: Padding(
-                                        padding: const EdgeInsets.symmetric(vertical: 4),
-                                        child: Text(
-                                          s.signUpLink,
-                                          style: const TextStyle(
-                                            color: AppTheme.primaryTeal,
-                                            fontSize: 14,
-                                            fontWeight: FontWeight.w800,
-                                            decoration: TextDecoration.underline,
-                                            decorationColor: AppTheme.primaryTeal,
+                                    MouseRegion(
+                                      cursor: SystemMouseCursors.click,
+                                      child: GestureDetector(
+                                        onTap: () => _toggleMode(!_isSignUp),
+                                        child: Padding(
+                                          padding: const EdgeInsets.symmetric(
+                                            vertical: 4,
+                                            horizontal: 2,
+                                          ),
+                                          child: Text(
+                                            _isSignUp
+                                                ? s.signInTitle
+                                                : s.signUpLink,
+                                            style: const TextStyle(
+                                              color: AppTheme.primaryTeal,
+                                              fontSize: 14,
+                                              fontWeight: FontWeight.w800,
+                                              decoration:
+                                                  TextDecoration.underline,
+                                              decorationColor:
+                                                  AppTheme.primaryTeal,
+                                            ),
                                           ),
                                         ),
                                       ),
@@ -347,50 +491,62 @@ class _LoginScreenState extends State<LoginScreen> {
                               ],
                             ),
                           ),
-                        ),
-                        Container(
-                          width: double.infinity,
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 16,
-                            vertical: 16,
-                          ),
-                          decoration: const BoxDecoration(
-                            color: AppTheme.canvasBg,
-                            border: Border(
-                              top: BorderSide(color: AppTheme.borderSlate),
-                            ),
-                          ),
-                          child: SafeArea(
-                            top: false,
-                            child: InkWell(
-                              onTap: widget.onDialUssd,
-                              child: Text.rich(
-                                TextSpan(
-                                  style: const TextStyle(
-                                    color: AppTheme.inkSecondary,
-                                    fontSize: 13.5,
-                                  ),
-                                  children: [
-                                    TextSpan(text: s.noInternetFooterPrefix),
-                                    const TextSpan(
-                                      text: AppConfig.ussdCode,
-                                      style: TextStyle(
-                                        color: AppTheme.primaryTeal,
-                                        fontWeight: FontWeight.w800,
-                                        decoration: TextDecoration.underline,
-                                        decorationColor: AppTheme.primaryTeal,
-                                      ),
-                                    ),
-                                    TextSpan(text: s.noInternetFooterSuffix),
-                                  ],
+                          _morphSlot(
+                            visible: !_isSignUp,
+                            child: Container(
+                              width: double.infinity,
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 16,
+                                vertical: 16,
+                              ),
+                              decoration: const BoxDecoration(
+                                color: AppTheme.canvasBg,
+                                border: Border(
+                                  top: BorderSide(color: AppTheme.borderSlate),
                                 ),
-                                textAlign: TextAlign.center,
+                              ),
+                              child: SafeArea(
+                                top: false,
+                                child: MouseRegion(
+                                  cursor: SystemMouseCursors.click,
+                                  child: InkWell(
+                                    onTap: widget.onDialUssd,
+                                    child: Text.rich(
+                                      TextSpan(
+                                        style: const TextStyle(
+                                          color: AppTheme.inkSecondary,
+                                          fontSize: 13.5,
+                                        ),
+                                        children: [
+                                          TextSpan(
+                                            text: s.noInternetFooterPrefix,
+                                          ),
+                                          const TextSpan(
+                                            text: AppConfig.ussdCode,
+                                            style: TextStyle(
+                                              color: AppTheme.primaryTeal,
+                                              fontWeight: FontWeight.w800,
+                                              decoration:
+                                                  TextDecoration.underline,
+                                              decorationColor:
+                                                  AppTheme.primaryTeal,
+                                            ),
+                                          ),
+                                          TextSpan(
+                                            text: s.noInternetFooterSuffix,
+                                          ),
+                                        ],
+                                      ),
+                                      textAlign: TextAlign.center,
+                                    ),
+                                  ),
+                                ),
                               ),
                             ),
                           ),
-                        ),
-                      ],
-                    ),
+                        ],
+                      ),
+                    ],
                   ),
                 ),
               );
@@ -418,7 +574,11 @@ class _AuthErrorBanner extends StatelessWidget {
       ),
       child: Row(
         children: [
-          const Icon(Icons.error_outline_rounded, color: AppTheme.dangerInk, size: 18),
+          const Icon(
+            Icons.error_outline_rounded,
+            color: AppTheme.dangerInk,
+            size: 18,
+          ),
           const SizedBox(width: 8),
           Expanded(
             child: Text(
@@ -432,6 +592,72 @@ class _AuthErrorBanner extends StatelessWidget {
           ),
         ],
       ),
+    );
+  }
+}
+
+class _UnderlineTextField extends StatelessWidget {
+  final String label;
+  final IconData icon;
+  final String hint;
+  final TextEditingController controller;
+
+  const _UnderlineTextField({
+    required this.label,
+    required this.icon,
+    required this.hint,
+    required this.controller,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          label,
+          style: const TextStyle(
+            fontSize: 13,
+            fontWeight: FontWeight.w600,
+            color: AppTheme.inkSecondary,
+          ),
+        ),
+        const SizedBox(height: 4),
+        Container(
+          height: AppTheme.heightAuthInput,
+          decoration: const BoxDecoration(
+            border: Border(
+              bottom: BorderSide(color: AppTheme.borderSlate, width: 1.2),
+            ),
+          ),
+          child: Row(
+            children: [
+              Icon(icon, color: AppTheme.primaryTeal, size: 20),
+              const SizedBox(width: 10),
+              Expanded(
+                child: TextField(
+                  controller: controller,
+                  textInputAction: TextInputAction.next,
+                  textCapitalization: TextCapitalization.words,
+                  style: const TextStyle(
+                    fontSize: 16,
+                    fontWeight: FontWeight.w600,
+                    color: AppTheme.inkPrimary,
+                  ),
+                  decoration: InputDecoration(
+                    hintText: hint,
+                    border: InputBorder.none,
+                    enabledBorder: InputBorder.none,
+                    focusedBorder: InputBorder.none,
+                    filled: false,
+                    contentPadding: EdgeInsets.zero,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ],
     );
   }
 }
@@ -462,11 +688,17 @@ class _UnderlinePhoneField extends StatelessWidget {
         Container(
           height: AppTheme.heightAuthInput,
           decoration: const BoxDecoration(
-            border: Border(bottom: BorderSide(color: AppTheme.borderSlate, width: 1.2)),
+            border: Border(
+              bottom: BorderSide(color: AppTheme.borderSlate, width: 1.2),
+            ),
           ),
           child: Row(
             children: [
-              const Icon(Icons.phone_outlined, color: AppTheme.primaryTeal, size: 20),
+              const Icon(
+                Icons.phone_outlined,
+                color: AppTheme.primaryTeal,
+                size: 20,
+              ),
               const SizedBox(width: 10),
               Text(
                 '+251',
@@ -547,11 +779,17 @@ class _UnderlinePasswordField extends StatelessWidget {
         Container(
           height: AppTheme.heightAuthInput,
           decoration: const BoxDecoration(
-            border: Border(bottom: BorderSide(color: AppTheme.borderSlate, width: 1.2)),
+            border: Border(
+              bottom: BorderSide(color: AppTheme.borderSlate, width: 1.2),
+            ),
           ),
           child: Row(
             children: [
-              const Icon(Icons.lock_outline_rounded, color: AppTheme.primaryTeal, size: 20),
+              const Icon(
+                Icons.lock_outline_rounded,
+                color: AppTheme.primaryTeal,
+                size: 20,
+              ),
               const SizedBox(width: 10),
               Expanded(
                 child: TextField(
