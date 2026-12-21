@@ -120,6 +120,18 @@ class ReservationService {
     );
   }
 
+  /// FR-08 / US-06: Cancels a `Locked` or `Confirmed` reservation before
+  /// departure and within the cutoff window (`RefundPending` if paid).
+  Future<Map<String, dynamic>> cancelReservation(String reservationId) async {
+    final client = apiClient;
+    if (client == null || reservationId.startsWith('MOCK-')) {
+      return const {'alreadyCancelled': false};
+    }
+
+    final data = await client.post('/api/reservations/$reservationId/cancel');
+    return data is Map ? Map<String, dynamic>.from(data) : const {};
+  }
+
   /// Fetches passenger tickets (`confirmed` or `all`) with offline cache fallback.
   Future<TicketsResult> fetchMyTickets({String status = 'all'}) async {
     final client = apiClient;
