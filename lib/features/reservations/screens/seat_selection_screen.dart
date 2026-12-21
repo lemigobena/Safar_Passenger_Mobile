@@ -120,8 +120,51 @@ class _SeatSelectionScreenState extends State<SeatSelectionScreen> {
     try {
       final map = await service.fetchSeatMap(widget.trip.id);
       if (!mounted) return;
+
+      HoldResult? restoredHold = _activeHold;
+      if (restoredHold == null) {
+        final mine = map.seats.where(
+          (s) => s.isMine && s.status == SeatAvailability.locked,
+        );
+        if (mine.isNotEmpty) {
+          final seat = mine.first;
+          // Try recovering the real reservationId/bookingCode from my tickets.
+          try {
+            final ticketsRes = await service.fetchMyTickets(status: 'all');
+            final match = ticketsRes.tickets.where(
+              (t) =>
+                  t.tripId == widget.trip.id &&
+                  t.seatNo == seat.seatNo &&
+                  t.status.toLowerCase() == 'locked',
+            );
+            if (match.isNotEmpty) {
+              final r = match.first;
+              restoredHold = HoldResult(
+                reservationId: r.id,
+                bookingCode: r.bookingCode,
+                tripId: widget.trip.id,
+                seatNo: r.seatNo,
+                lockedUntil: r.lockedUntil ??
+                    seat.lockedUntil ??
+                    DateTime.now().add(AppConfig.seatHoldDuration),
+                amountEtb: widget.trip.fareEtb,
+                status: r.status,
+              );
+            }
+          } catch (_) {
+            // Leave null if unable to recover reservation ID.
+          }
+        }
+      }
+
+      if (!mounted) return;
       setState(() {
         _seats = map.seats;
+        if (restoredHold != null && _activeHold == null) {
+          _activeHold = restoredHold;
+          final diff = restoredHold.lockedUntil.difference(DateTime.now());
+          _holdRemaining = diff.isNegative ? Duration.zero : diff;
+        }
         _loadingSeats = false;
       });
     } on ApiException catch (e) {
@@ -402,7 +445,7 @@ class _SeatSelectionScreenState extends State<SeatSelectionScreen> {
                                                   mainAxisSize: MainAxisSize.min,
                                                   children: [
                                                     const Icon(
-                                                      Icons.sports_volleyball_outlined,
+                                                      Icons.donut_large_outlined,
                                                       size: 16,
                                                       color: AppTheme.inkSecondary,
                                                     ),
