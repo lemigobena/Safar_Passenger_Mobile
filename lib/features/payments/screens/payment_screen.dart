@@ -155,6 +155,65 @@ class _PaymentScreenState extends State<PaymentScreen> {
     }
   }
 
+  Future<bool> _checkStatusOnce(String txRef) async {
+    final st = await widget.paymentService!.fetchPaymentStatus(txRef);
+    if (!mounted) return true;
+    if (st.isPaid) {
+      _pollTimer?.cancel();
+      setState(() => _polling = false);
+      widget.onPaid(
+        ReservationModel(
+          id: widget.hold.reservationId,
+          tripId: widget.trip.id,
+          bookingCode: st.bookingCode.isNotEmpty
+              ? st.bookingCode
+              : widget.hold.bookingCode,
+          route: '${widget.trip.origin} → ${widget.trip.destination}',
+          origin: widget.trip.origin,
+          destination: widget.trip.destination,
+          departureTime: widget.trip.displayDepartureClock,
+          plateNo: widget.trip.plateNo,
+          seatNo: widget.hold.seatNo,
+          amountEtb: widget.trip.fareEtb,
+          status: 'Confirmed',
+          paymentStatus: 'Paid',
+        ),
+      );
+      return true;
+    }
+    if (st.isRefundPending || st.status == 'Failed') {
+      _pollTimer?.cancel();
+      setState(() {
+        _polling = false;
+        _error = st.isRefundPending
+            ? 'Hold expired during payment — refund is pending.'
+            : 'Payment failed. Please retry.';
+      });
+      return true;
+    }
+    return false;
+  }
+
+  Future<void> _recheckPendingPayment() async {
+    final txRef = _pendingTxRef;
+    if (txRef == null || widget.paymentService == null) return;
+    setState(() {
+      _submitting = true;
+      _error = null;
+    });
+    try {
+      final done = await _checkStatusOnce(txRef);
+      if (!done && mounted) {
+        _startPolling(txRef);
+        setState(() => _polling = true);
+      }
+    } on ApiException catch (e) {
+      if (mounted) setState(() => _error = e.message);
+    } finally {
+      if (mounted) setState(() => _submitting = false);
+    }
+  }
+
   void _startPolling(String txRef) {
     _pollTimer?.cancel();
     var attempts = 0;
@@ -167,38 +226,7 @@ class _PaymentScreenState extends State<PaymentScreen> {
       }
 
       try {
-        final st = await widget.paymentService!.fetchPaymentStatus(txRef);
-        if (!mounted) return;
-        if (st.isPaid) {
-          _pollTimer?.cancel();
-          setState(() => _polling = false);
-          widget.onPaid(
-            ReservationModel(
-              id: widget.hold.reservationId,
-              tripId: widget.trip.id,
-              bookingCode: st.bookingCode.isNotEmpty
-                  ? st.bookingCode
-                  : widget.hold.bookingCode,
-              route: '${widget.trip.origin} → ${widget.trip.destination}',
-              origin: widget.trip.origin,
-              destination: widget.trip.destination,
-              departureTime: widget.trip.displayDepartureClock,
-              plateNo: widget.trip.plateNo,
-              seatNo: widget.hold.seatNo,
-              amountEtb: widget.trip.fareEtb,
-              status: 'Confirmed',
-              paymentStatus: 'Paid',
-            ),
-          );
-        } else if (st.isRefundPending || st.status == 'Failed') {
-          _pollTimer?.cancel();
-          setState(() {
-            _polling = false;
-            _error = st.isRefundPending
-                ? 'Hold expired during payment — refund is pending.'
-                : 'Payment failed. Please retry.';
-          });
-        }
+        await _checkStatusOnce(txRef);
       } catch (_) {
         // Keep polling gracefully on transient hiccups.
       }
@@ -464,14 +492,25 @@ class _PaymentScreenState extends State<PaymentScreen> {
                       ),
                       const SizedBox(height: 10),
                       PrimaryButton(
-                        label: s.payViaProvider(
-                          widget.trip.fareEtb,
-                          providerLabel,
-                        ),
-                        variant: SafarButtonVariant.amberCta,
-                        isLoading: _submitting || _polling,
-                        onPressed:
-                            _remaining == Duration.zero ? null : _pay,
+                        label: _polling
+                            ? s.awaitingPayment
+                            : (_pendingTxRef != null
+                                ? 'Check Payment Status'
+                                : s.payViaProvider(
+                                    widget.trip.fareEtb,
+                                    providerLabel,
+                                  )),
+                        variant: _polling
+                            ? SafarButtonVariant.disabled
+                            : (_pendingTxRef != null
+                                ? SafarButtonVariant.outlined
+                                : SafarButtonVariant.amberCta),
+                        isLoading: _submitting,
+                        onPressed: _remaining == Duration.zero || _polling
+                            ? null
+                            : (_pendingTxRef != null
+                                ? _recheckPendingPayment
+                                : _pay),
                       ),
                     ],
                   ),
