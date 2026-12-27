@@ -40,8 +40,7 @@ class SearchTripsScreen extends StatefulWidget {
 
 class _SearchTripsScreenState extends State<SearchTripsScreen> {
   static const List<String> _fallbackOrigins = [
-    'Addis Ababa (Mercato)',
-    'Addis Ababa (Autobus Tera)',
+    'Addis Ababa',
     'Hawassa',
     'Adama',
     'Bahir Dar',
@@ -59,8 +58,10 @@ class _SearchTripsScreenState extends State<SearchTripsScreen> {
   late final LocaleController _fallbackLocale = LocaleController();
   LocaleController get _localeCtrl => widget.localeController ?? _fallbackLocale;
 
-  String _origin = 'Addis Ababa (Mercato)';
+  String _origin = 'Addis Ababa';
   String _destination = '';
+  String? _selectedOriginTerminal;
+  String? _selectedDestinationTerminal;
   DateTime? _selectedDate;
   List<RouteModel> _routes = const [];
   List<TripModel> _trips = TripService.mockTrips;
@@ -102,8 +103,10 @@ class _SearchTripsScreenState extends State<SearchTripsScreen> {
 
     setState(() => _isLoading = true);
     try {
-      final originQuery = _normalizeCityQuery(_origin);
-      final destQuery = _normalizeCityQuery(_destination);
+      final originQuery =
+          _selectedOriginTerminal ?? _normalizeCityQuery(_origin);
+      final destQuery =
+          _selectedDestinationTerminal ?? _normalizeCityQuery(_destination);
       final res = await service.searchTrips(
         origin: originQuery.isEmpty ? null : originQuery,
         destination: destQuery.isEmpty ? null : destQuery,
@@ -125,9 +128,39 @@ class _SearchTripsScreenState extends State<SearchTripsScreen> {
     return (idx > 0 ? value.substring(0, idx) : value).trim();
   }
 
+  List<String> _terminalsForCity(String cityValue, {required bool isOrigin}) {
+    final city = _normalizeCityQuery(cityValue).toLowerCase();
+    if (city.isEmpty) return const [];
+    final names = <String>{};
+    for (final r in _routes) {
+      final rCity = (isOrigin ? r.origin : r.destination).trim().toLowerCase();
+      final station = (isOrigin ? r.originStationName : r.destinationStationName).trim();
+      if (rCity == city && station.isNotEmpty) {
+        names.add(station);
+      }
+    }
+    if (names.length < 2) {
+      for (final t in _trips) {
+        final tCity = (isOrigin ? t.origin : t.destination).trim().toLowerCase();
+        final station = (isOrigin ? t.originStationName : t.destinationStationName).trim();
+        if (tCity == city && station.isNotEmpty) {
+          names.add(station);
+        }
+      }
+    }
+    return names.toList()..sort();
+  }
+
+  String _shortTerminalLabel(String fullName) {
+    final stripped = fullName
+        .replaceFirst(RegExp(r'\s+(Bus\s+)?Terminal$', caseSensitive: false), '')
+        .trim();
+    return stripped.isNotEmpty ? stripped : fullName;
+  }
+
   List<TripModel> _filterTrips(List<TripModel> source) {
-    final o = _normalizeCityQuery(_origin).toLowerCase();
-    final d = _normalizeCityQuery(_destination).toLowerCase();
+    final o = (_selectedOriginTerminal ?? _normalizeCityQuery(_origin)).toLowerCase();
+    final d = (_selectedDestinationTerminal ?? _normalizeCityQuery(_destination)).toLowerCase();
     return source.where((t) {
       final originOk = o.isEmpty ||
           t.origin.toLowerCase().contains(o) ||
@@ -142,8 +175,11 @@ class _SearchTripsScreenState extends State<SearchTripsScreen> {
   void _swapCorridor() {
     setState(() {
       final prevOrigin = _origin;
+      final prevOriginTerminal = _selectedOriginTerminal;
       _origin = _destination;
       _destination = prevOrigin;
+      _selectedOriginTerminal = _selectedDestinationTerminal;
+      _selectedDestinationTerminal = prevOriginTerminal;
     });
     _search();
   }
@@ -151,9 +187,10 @@ class _SearchTripsScreenState extends State<SearchTripsScreen> {
   Future<void> _pickCorridor({required bool isOrigin}) async {
     final s = _localeCtrl.strings;
     final options = <String>{
-      if (isOrigin) ..._fallbackOrigins else ..._fallbackDestinations,
-      ..._routes.map((r) => isOrigin ? r.origin : r.destination),
-    }.toList()
+      ...( _routes.isNotEmpty
+          ? _routes.map((r) => isOrigin ? r.origin : r.destination)
+          : (isOrigin ? _fallbackOrigins : _fallbackDestinations)),
+    }.where((c) => c.trim().isNotEmpty).toList()
       ..sort();
 
     final picked = await showModalBottomSheet<String>(
@@ -199,8 +236,10 @@ class _SearchTripsScreenState extends State<SearchTripsScreen> {
       setState(() {
         if (isOrigin) {
           _origin = picked;
+          _selectedOriginTerminal = null;
         } else {
           _destination = picked;
+          _selectedDestinationTerminal = null;
         }
       });
     }
@@ -294,6 +333,9 @@ class _SearchTripsScreenState extends State<SearchTripsScreen> {
       listenable: _localeCtrl,
       builder: (context, _) {
         final s = _localeCtrl.strings;
+        final originTerminals = _terminalsForCity(_origin, isOrigin: true);
+        final destTerminals = _terminalsForCity(_destination, isOrigin: false);
+        final displayedTrips = _trips;
 
         return RefreshIndicator(
           color: AppTheme.primaryTeal,
@@ -396,12 +438,39 @@ class _SearchTripsScreenState extends State<SearchTripsScreen> {
                   ),
                 ),
               ),
-              const SizedBox(height: 16),
+              const SizedBox(height: 14),
+              if (originTerminals.length >= 2) ...[
+                _TerminalChipRow(
+                  label: '${_normalizeCityQuery(_origin)} terminal',
+                  terminals: originTerminals,
+                  selectedTerminal: _selectedOriginTerminal,
+                  shortLabel: _shortTerminalLabel,
+                  onSelected: (terminal) {
+                    setState(() => _selectedOriginTerminal = terminal);
+                    _search();
+                  },
+                ),
+                const SizedBox(height: 8),
+              ],
+              if (destTerminals.length >= 2) ...[
+                _TerminalChipRow(
+                  label: '${_normalizeCityQuery(_destination)} terminal',
+                  terminals: destTerminals,
+                  selectedTerminal: _selectedDestinationTerminal,
+                  shortLabel: _shortTerminalLabel,
+                  onSelected: (terminal) {
+                    setState(() => _selectedDestinationTerminal = terminal);
+                    _search();
+                  },
+                ),
+                const SizedBox(height: 8),
+              ],
+              const SizedBox(height: 8),
               Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
                   Text(
-                    s.tripsCount(_trips.length),
+                    s.tripsCount(displayedTrips.length),
                     style: const TextStyle(
                       fontSize: 16,
                       fontWeight: FontWeight.w800,
@@ -423,12 +492,12 @@ class _SearchTripsScreenState extends State<SearchTripsScreen> {
                 ],
               ),
               const SizedBox(height: 10),
-              if (_isLoading && _trips.isEmpty)
+              if (_isLoading && displayedTrips.isEmpty)
                 Padding(
                   padding: const EdgeInsets.symmetric(vertical: 24),
                   child: LoadingIndicator(message: s.loading),
                 )
-              else if (_trips.isEmpty)
+              else if (displayedTrips.isEmpty)
                 EmptyRetryView(
                   icon: Icons.directions_bus_outlined,
                   title: s.noTripsFound,
@@ -437,7 +506,7 @@ class _SearchTripsScreenState extends State<SearchTripsScreen> {
                   onAction: _openRequestTrip,
                 )
               else
-                ..._trips.map(
+                ...displayedTrips.map(
                   (trip) => TripTimelineCard(
                     trip: trip,
                     strings: AppStrings(_localeCtrl.locale),
@@ -508,6 +577,97 @@ class _PickerBox extends StatelessWidget {
                 ?trailing,
               ],
             ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _TerminalChipRow extends StatelessWidget {
+  final String label;
+  final List<String> terminals;
+  final String? selectedTerminal;
+  final String Function(String) shortLabel;
+  final ValueChanged<String?> onSelected;
+
+  const _TerminalChipRow({
+    required this.label,
+    required this.terminals,
+    required this.selectedTerminal,
+    required this.shortLabel,
+    required this.onSelected,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          label,
+          style: const TextStyle(
+            fontSize: 12,
+            fontWeight: FontWeight.w600,
+            color: AppTheme.inkSecondary,
+          ),
+        ),
+        const SizedBox(height: 6),
+        SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          child: Row(
+            children: [
+              Padding(
+                padding: const EdgeInsets.only(right: 8),
+                child: ChoiceChip(
+                  label: const Text('All'),
+                  selected: selectedTerminal == null,
+                  onSelected: (_) => onSelected(null),
+                  selectedColor: AppTheme.primaryTeal.withValues(alpha: 0.14),
+                  labelStyle: TextStyle(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w700,
+                    color: selectedTerminal == null
+                        ? AppTheme.primaryTeal
+                        : AppTheme.inkSecondary,
+                  ),
+                  side: BorderSide(
+                    color: selectedTerminal == null
+                        ? AppTheme.primaryTeal
+                        : AppTheme.borderSlate,
+                  ),
+                  showCheckmark: false,
+                ),
+              ),
+              ...terminals.map((name) {
+                final isSelected = selectedTerminal == name;
+                return Padding(
+                  padding: const EdgeInsets.only(right: 8),
+                  child: Tooltip(
+                    message: name,
+                    child: ChoiceChip(
+                      label: Text(shortLabel(name)),
+                      selected: isSelected,
+                      onSelected: (_) => onSelected(isSelected ? null : name),
+                      selectedColor: AppTheme.primaryTeal.withValues(alpha: 0.14),
+                      labelStyle: TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w700,
+                        color: isSelected
+                            ? AppTheme.primaryTeal
+                            : AppTheme.inkSecondary,
+                      ),
+                      side: BorderSide(
+                        color: isSelected
+                            ? AppTheme.primaryTeal
+                            : AppTheme.borderSlate,
+                      ),
+                      showCheckmark: false,
+                    ),
+                  ),
+                );
+              }),
+            ],
           ),
         ),
       ],
