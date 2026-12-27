@@ -472,7 +472,7 @@ class _PaymentScreenState extends State<PaymentScreen> {
                         mainAxisAlignment: MainAxisAlignment.center,
                         children: [
                           const Icon(
-                            Icons.lock_outline_rounded,
+                            Icons.verified_user_outlined,
                             size: 14,
                             color: AppTheme.inkSecondary,
                           ),

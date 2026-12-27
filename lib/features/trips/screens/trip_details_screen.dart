@@ -142,33 +142,6 @@ class TripDetailsScreen extends StatelessWidget {
                         tripService: tripService,
                       ),
                     ),
-                    const SizedBox(height: 14),
-                    Card(
-                      child: Padding(
-                        padding: const EdgeInsets.all(14),
-                        child: Row(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            const Icon(
-                              Icons.verified_user_outlined,
-                              color: AppTheme.primaryTeal,
-                              size: 20,
-                            ),
-                            const SizedBox(width: 10),
-                            Expanded(
-                              child: Text(
-                                '${s.officialMolFares}. ${s.mobileMoneyOnly}.',
-                                style: const TextStyle(
-                                  fontSize: 13,
-                                  color: AppTheme.inkSecondary,
-                                  height: 1.4,
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
                   ],
                 ),
               ),

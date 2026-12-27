@@ -277,9 +277,9 @@ class AppStrings {
         'Bilbila Telebirr / Wallet',
       );
   String get mobileMoneyOnly => _pick(
-        'Mobile Money Only · Pay-at-Station disabled',
-        'ሞባይል ገንዘብ ብቻ · ጣቢያ ላይ ክፍያ የለም',
-        'Mobile Money Qofa · Buufatatti hin kaffalamu',
+        'Digital payment only · Cash at station is not accepted',
+        'ዲጂታል ክፍያ ብቻ · ጣቢያ ላይ በጥሬ ገንዘብ ክፍያ የለም',
+        'Kaffaltii dijitaalaa qofa · Buufatatti maallaqaan hin kaffalamu',
       );
   String payViaProvider(int amountEtb, String provider) => _pick(
         'Pay ${fareText(amountEtb)} via $provider',
