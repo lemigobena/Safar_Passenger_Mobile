@@ -1,10 +1,9 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io';
-
 import 'package:http/http.dart' as http;
 
 import '../config/app_config.dart';
+import 'socket_error.dart';
 
 /// Base typed exception for Safar API errors.
 class ApiException implements Exception {
@@ -114,12 +113,6 @@ class ApiClient {
         final response =
             await _client.get(uri, headers: _headers()).timeout(timeout);
         return _parseResponse(response);
-      } on SocketException {
-        if (attempt < maxAttempts - 1) {
-          await _delay(retryDelays[attempt]);
-          continue;
-        }
-        throw const OfflineException();
       } on TimeoutException {
         if (attempt < maxAttempts - 1) {
           await _delay(retryDelays[attempt]);
@@ -132,6 +125,15 @@ class ApiClient {
           continue;
         }
         throw const OfflineException();
+      } catch (error) {
+        if (isSocketException(error)) {
+          if (attempt < maxAttempts - 1) {
+            await _delay(retryDelays[attempt]);
+            continue;
+          }
+          throw const OfflineException();
+        }
+        rethrow;
       }
     }
 
@@ -181,12 +183,15 @@ class ApiClient {
     try {
       final response = await send().timeout(timeout);
       return _parseResponse(response);
-    } on SocketException {
-      throw const OfflineException();
     } on TimeoutException {
       throw const OfflineException('Request timed out. Please retry.');
     } on http.ClientException {
       throw const OfflineException();
+    } catch (error) {
+      if (isSocketException(error)) {
+        throw const OfflineException();
+      }
+      rethrow;
     }
   }
 
