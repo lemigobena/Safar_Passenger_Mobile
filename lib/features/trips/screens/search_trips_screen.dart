@@ -62,6 +62,7 @@ class _SearchTripsScreenState extends State<SearchTripsScreen> {
   String _destination = '';
   String? _selectedOriginTerminal;
   String? _selectedDestinationTerminal;
+  String _vehicleFilter = 'all'; // 'all', 'coach', 'minibus'
   DateTime? _selectedDate;
   List<RouteModel> _routes = const [];
   List<TripModel> _trips = TripService.mockTrips;
@@ -158,10 +159,20 @@ class _SearchTripsScreenState extends State<SearchTripsScreen> {
     return stripped.isNotEmpty ? stripped : fullName;
   }
 
+  List<TripModel> _applyVehicleFilter(List<TripModel> source) {
+    if (_vehicleFilter == 'coach') {
+      return source.where((t) => t.isCoach).toList();
+    }
+    if (_vehicleFilter == 'minibus') {
+      return source.where((t) => !t.isCoach).toList();
+    }
+    return source;
+  }
+
   List<TripModel> _filterTrips(List<TripModel> source) {
     final o = (_selectedOriginTerminal ?? _normalizeCityQuery(_origin)).toLowerCase();
     final d = (_selectedDestinationTerminal ?? _normalizeCityQuery(_destination)).toLowerCase();
-    return source.where((t) {
+    final matched = source.where((t) {
       final originOk = o.isEmpty ||
           t.origin.toLowerCase().contains(o) ||
           t.originStationName.toLowerCase().contains(o);
@@ -170,6 +181,7 @@ class _SearchTripsScreenState extends State<SearchTripsScreen> {
           t.destinationStationName.toLowerCase().contains(d);
       return originOk && destOk;
     }).toList();
+    return _applyVehicleFilter(matched);
   }
 
   void _swapCorridor() {
@@ -335,7 +347,7 @@ class _SearchTripsScreenState extends State<SearchTripsScreen> {
         final s = _localeCtrl.strings;
         final originTerminals = _terminalsForCity(_origin, isOrigin: true);
         final destTerminals = _terminalsForCity(_destination, isOrigin: false);
-        final displayedTrips = _trips;
+        final displayedTrips = _applyVehicleFilter(_trips);
 
         return RefreshIndicator(
           color: AppTheme.primaryTeal,
@@ -465,7 +477,11 @@ class _SearchTripsScreenState extends State<SearchTripsScreen> {
                 ),
                 const SizedBox(height: 8),
               ],
-              const SizedBox(height: 8),
+              _VehicleChipRow(
+                selected: _vehicleFilter,
+                onSelected: (value) => setState(() => _vehicleFilter = value),
+              ),
+              const SizedBox(height: 12),
               Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
@@ -671,6 +687,57 @@ class _TerminalChipRow extends StatelessWidget {
           ),
         ),
       ],
+    );
+  }
+}
+
+class _VehicleChipRow extends StatelessWidget {
+  final String selected;
+  final ValueChanged<String> onSelected;
+
+  const _VehicleChipRow({
+    required this.selected,
+    required this.onSelected,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    const items = [
+      ('all', 'All vehicles', Icons.apps_rounded),
+      ('coach', 'Coach', Icons.directions_bus_outlined),
+      ('minibus', 'Minibus', Icons.airport_shuttle_outlined),
+    ];
+
+    return SingleChildScrollView(
+      scrollDirection: Axis.horizontal,
+      child: Row(
+        children: items.map((item) {
+          final isSelected = selected == item.$1;
+          return Padding(
+            padding: const EdgeInsets.only(right: 8),
+            child: ChoiceChip(
+              avatar: Icon(
+                item.$3,
+                size: 16,
+                color: isSelected ? AppTheme.primaryTeal : AppTheme.inkSecondary,
+              ),
+              label: Text(item.$2),
+              selected: isSelected,
+              onSelected: (_) => onSelected(item.$1),
+              selectedColor: AppTheme.primaryTeal.withValues(alpha: 0.14),
+              labelStyle: TextStyle(
+                fontSize: 12.5,
+                fontWeight: FontWeight.w700,
+                color: isSelected ? AppTheme.primaryTeal : AppTheme.inkSecondary,
+              ),
+              side: BorderSide(
+                color: isSelected ? AppTheme.primaryTeal : AppTheme.borderSlate,
+              ),
+              showCheckmark: false,
+            ),
+          );
+        }).toList(),
+      ),
     );
   }
 }
