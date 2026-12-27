@@ -8,7 +8,8 @@ import '../../../shared/widgets/primary_button.dart';
 import '../../auth/services/auth_service.dart';
 import '../services/trip_service.dart';
 
-/// Opens the in-app `*842#` USSD fallback sheet wired to `POST /api/ussd`.
+/// Opens the in-app `*842#` USSD fallback sheet wired to
+/// `POST /api/ussd/passenger/simulator` (authenticated passenger session).
 Future<void> showUssdFallbackSheet({
   required BuildContext context,
   required AppStrings strings,
@@ -77,13 +78,8 @@ class _UssdFallbackSheetBodyState extends State<_UssdFallbackSheetBody> {
       return;
     }
 
-    final rawPhone = _phoneCtrl.text.trim();
-    if (!AuthService.isValidEthiopianPhone(rawPhone)) {
-      setState(() => _error = widget.strings.invalidPhoneError);
-      return;
-    }
-
-    if (nextReply != null && nextReply.trim().isNotEmpty) {
+    final addedReply = nextReply != null && nextReply.trim().isNotEmpty;
+    if (addedReply) {
       _inputs.add(nextReply.trim());
     }
 
@@ -95,7 +91,6 @@ class _UssdFallbackSheetBodyState extends State<_UssdFallbackSheetBody> {
     try {
       final res = await service.sendUssdInput(
         sessionId: _sessionId,
-        phoneNumber: AuthService.normalizeEthiopianPhone(rawPhone),
         text: _inputs.join('*'),
       );
       if (!mounted) return;
@@ -105,8 +100,13 @@ class _UssdFallbackSheetBodyState extends State<_UssdFallbackSheetBody> {
         _replyCtrl.clear();
       });
     } on ApiException catch (e) {
+      if (addedReply && _inputs.isNotEmpty) _inputs.removeLast();
       if (!mounted) return;
-      setState(() => _error = e.message);
+      setState(() {
+        _error = e.statusCode == 401
+            ? 'Sign in as a passenger to use the ${AppConfig.ussdCode} USSD simulator.'
+            : e.message;
+      });
     } finally {
       if (mounted) setState(() => _loading = false);
     }
@@ -174,15 +174,17 @@ class _UssdFallbackSheetBodyState extends State<_UssdFallbackSheetBody> {
                 ),
               ],
             ),
-            const SizedBox(height: 16),
-            TextField(
-              controller: _phoneCtrl,
-              keyboardType: TextInputType.phone,
-              decoration: InputDecoration(
-                labelText: s.phoneNumber,
-                prefixText: '+251 ',
+            if (_phoneCtrl.text.isNotEmpty) ...[
+              const SizedBox(height: 16),
+              TextField(
+                controller: _phoneCtrl,
+                readOnly: true,
+                decoration: InputDecoration(
+                  labelText: s.phoneNumber,
+                  prefixText: '+251 ',
+                ),
               ),
-            ),
+            ],
             if (_error != null) ...[
               const SizedBox(height: 10),
               Text(

@@ -16,7 +16,7 @@ class TripSearchResult {
   });
 }
 
-/// Response from `POST /api/ussd` (`*842#` menu fallback).
+/// Response from `POST /api/ussd/passenger/simulator` (`*842#` menu fallback).
 class UssdResponse {
   final String type; // `CON` or `END`
   final String message;
@@ -31,9 +31,11 @@ class UssdResponse {
   bool get isEnded => type.toUpperCase() == 'END';
 
   factory UssdResponse.fromJson(Map<String, dynamic> json) {
+    final raw = (json['response'] ?? json['message'] ?? json['text'] ?? '').toString();
+    final cleaned = raw.replaceFirst(RegExp(r'^(CON|END)\s+'), '');
     return UssdResponse(
       type: (json['type'] ?? 'CON').toString(),
-      message: (json['message'] ?? json['text'] ?? '').toString(),
+      message: cleaned,
       bookingCode: json['bookingCode']?.toString(),
     );
   }
@@ -215,7 +217,7 @@ class TripService {
 
   Future<UssdResponse> sendUssdInput({
     required String sessionId,
-    required String phoneNumber,
+    String? phoneNumber,
     required String text,
   }) async {
     final client = apiClient;
@@ -223,10 +225,9 @@ class TripService {
       throw const OfflineException('Offline — dial *842# directly from your GSM keypad.');
     }
     final data = await client.post(
-      '/api/ussd',
+      '/api/ussd/passenger/simulator',
       body: {
         'sessionId': sessionId,
-        'phoneNumber': phoneNumber,
         'text': text,
         'serviceCode': AppConfig.ussdCode,
       },
