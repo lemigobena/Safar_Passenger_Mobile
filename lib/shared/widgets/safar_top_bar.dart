@@ -70,6 +70,7 @@ class SafarTopBar extends StatelessWidget implements PreferredSizeWidget {
   final VoidCallback? onBack;
   final AppLocale activeLocale;
   final ValueChanged<AppLocale> onLocaleChanged;
+  final List<Widget>? trailingActions;
 
   const SafarTopBar({
     super.key,
@@ -78,6 +79,7 @@ class SafarTopBar extends StatelessWidget implements PreferredSizeWidget {
     this.onBack,
     required this.activeLocale,
     required this.onLocaleChanged,
+    this.trailingActions,
   });
 
   @override
@@ -126,6 +128,7 @@ class SafarTopBar extends StatelessWidget implements PreferredSizeWidget {
                   ),
                 ),
                 const SizedBox(width: 8),
+                ...?trailingActions,
                 LanguagePillSwitcher(
                   activeLocale: activeLocale,
                   onChanged: onLocaleChanged,

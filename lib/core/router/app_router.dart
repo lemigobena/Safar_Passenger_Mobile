@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../features/auth/screens/login_screen.dart';
 import '../../features/auth/services/auth_service.dart';
+import '../../features/notifications/screens/notifications_screen.dart';
 import '../../features/payments/screens/payment_screen.dart';
 import '../../features/payments/services/payment_service.dart';
 import '../../features/profile/screens/profile_screen.dart';
@@ -462,6 +463,25 @@ class _AppRouterState extends State<AppRouter> {
                 title: _tab == 2 ? s.profileTitle : null,
                 activeLocale: locale,
                 onLocaleChanged: widget.localeController.setLocale,
+                trailingActions: [
+                  IconButton(
+                    icon: const Icon(
+                      Icons.notifications_outlined,
+                      color: Colors.white,
+                    ),
+                    tooltip: 'Notifications',
+                    onPressed: () {
+                      Navigator.of(context).push(
+                        MaterialPageRoute<void>(
+                          builder: (_) => NotificationsScreen(
+                            localeController: widget.localeController,
+                            tripService: widget.tripService,
+                          ),
+                        ),
+                      );
+                    },
+                  ),
+                ],
               ),
               body: IndexedStack(index: _tab, children: pages),
               bottomNavigationBar: SafarBottomNav(
