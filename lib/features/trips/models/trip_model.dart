@@ -177,6 +177,8 @@ class TripRequestModel {
   final String id;
   final String routeId;
   final DateTime? requestedDate;
+  final String? timeWindowKey;
+  final String? timeWindowLabel;
   final int seatsRequested;
   final String status;
   final String origin;
@@ -186,6 +188,8 @@ class TripRequestModel {
     required this.id,
     required this.routeId,
     this.requestedDate,
+    this.timeWindowKey,
+    this.timeWindowLabel,
     required this.seatsRequested,
     this.status = 'Open',
     this.origin = '',
@@ -196,10 +200,13 @@ class TripRequestModel {
     final route = json['route'] as Map?;
     final originStation = route?['originStation'] as Map?;
     final destStation = route?['destinationStation'] as Map?;
+    final timeWindow = json['timeWindow'] as Map?;
     return TripRequestModel(
       id: (json['id'] ?? '').toString(),
       routeId: (json['routeId'] ?? '').toString(),
       requestedDate: DateTime.tryParse((json['requestedDate'] ?? '').toString()),
+      timeWindowKey: timeWindow?['key']?.toString(),
+      timeWindowLabel: timeWindow?['label']?.toString(),
       seatsRequested: _toInt(json['seatsRequested'], fallback: 1),
       status: (json['status'] ?? 'Open').toString(),
       origin: (json['origin'] ?? originStation?['city'] ?? '').toString(),
