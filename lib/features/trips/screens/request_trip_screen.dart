@@ -112,9 +112,17 @@ class _RequestTripScreenState extends State<RequestTripScreen> {
       initial = initial.add(const Duration(days: 1));
     }
 
+    final preselectedWindow = widget.timeLabel != null &&
+            _timeWindows.any((w) =>
+                w.key == widget.timeLabel &&
+                !_isWindowExpiredForDate(initial, w.endHour))
+        ? widget.timeLabel
+        : null;
+
     _selectedDate = initial;
-    _selectedWindowKey =
-        _firstAvailableWindowKey(_selectedDate) ?? _timeWindows.first.key;
+    _selectedWindowKey = preselectedWindow ??
+        _firstAvailableWindowKey(_selectedDate) ??
+        _timeWindows.first.key;
     _originCtrl = TextEditingController(
       text: widget.initialOrigin ?? 'Addis Ababa (Mercato)',
     );

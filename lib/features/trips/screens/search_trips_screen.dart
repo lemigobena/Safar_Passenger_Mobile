@@ -13,6 +13,7 @@ import '../services/trip_service.dart';
 import '../widgets/trip_timeline_card.dart';
 import '../widgets/ussd_fallback_sheet.dart';
 import 'request_trip_screen.dart';
+import 'see_demand_screen.dart';
 import 'trip_details_screen.dart';
 
 /// `Passenger / 03 Search Trips` screen with corridor pickers, date picker,
@@ -339,6 +340,22 @@ class _SearchTripsScreenState extends State<SearchTripsScreen> {
     );
   }
 
+  void _openSeeDemand() {
+    final origin = _normalizeCityQuery(_origin);
+    final dest = _normalizeCityQuery(_destination);
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => SeeDemandScreen(
+          localeController: _localeCtrl,
+          tripService: widget.tripService,
+          routes: _routes,
+          initialOrigin: origin.isNotEmpty ? origin : null,
+          initialDestination: dest.isNotEmpty ? dest : null,
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return ListenableBuilder(
@@ -381,13 +398,36 @@ class _SearchTripsScreenState extends State<SearchTripsScreen> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      Text(
-                        s.findIntercityTrip,
-                        style: const TextStyle(
-                          fontSize: 18,
-                          fontWeight: FontWeight.w800,
-                          color: AppTheme.inkPrimary,
-                        ),
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          Expanded(
+                            child: Text(
+                              s.findIntercityTrip,
+                              style: const TextStyle(
+                                fontSize: 18,
+                                fontWeight: FontWeight.w800,
+                                color: AppTheme.inkPrimary,
+                              ),
+                            ),
+                          ),
+                          TextButton.icon(
+                            onPressed: _openSeeDemand,
+                            icon: const Icon(Icons.groups_outlined, size: 17),
+                            label: const Text(
+                              'See Demand',
+                              style: TextStyle(
+                                fontSize: 12.5,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                            style: TextButton.styleFrom(
+                              foregroundColor: AppTheme.primaryTeal,
+                              visualDensity: VisualDensity.compact,
+                              padding: const EdgeInsets.symmetric(horizontal: 8),
+                            ),
+                          ),
+                        ],
                       ),
                       const SizedBox(height: 12),
                       Row(
