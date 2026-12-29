@@ -36,19 +36,85 @@ class RequestTripScreen extends StatefulWidget {
 }
 
 class _RequestTripScreenState extends State<RequestTripScreen> {
+  static const int _maxDaysAhead = 2;
+  static const List<({String key, int startHour, int endHour, String label})>
+      _timeWindows = [
+    (key: '06-08', startHour: 6, endHour: 8, label: '06:00–08:00'),
+    (key: '08-10', startHour: 8, endHour: 10, label: '08:00–10:00'),
+    (key: '10-12', startHour: 10, endHour: 12, label: '10:00–12:00'),
+    (key: '12-14', startHour: 12, endHour: 14, label: '12:00–14:00'),
+    (key: '14-16', startHour: 14, endHour: 16, label: '14:00–16:00'),
+    (key: '16-18', startHour: 16, endHour: 18, label: '16:00–18:00'),
+    (key: '18-20', startHour: 18, endHour: 20, label: '18:00–20:00'),
+    (key: '20-22', startHour: 20, endHour: 22, label: '20:00–22:00'),
+  ];
+
   late final TextEditingController _originCtrl;
   late final TextEditingController _destinationCtrl;
   late DateTime _selectedDate;
+  late String _selectedWindowKey;
   int _seatsNeeded = 1;
   RouteModel? _selectedRoute;
   bool _isSubmitting = false;
   bool _submitted = false;
   String? _error;
 
+  DateTime get _todayLocal {
+    final now = _nowEat();
+    return DateTime(now.year, now.month, now.day);
+  }
+
+  /// Current wall-clock time in Ethiopian Time (EAT, UTC+3).
+  DateTime _nowEat() => DateTime.now().toUtc().add(const Duration(hours: 3));
+
+  bool _isSameDay(DateTime a, DateTime b) =>
+      a.year == b.year && a.month == b.month && a.day == b.day;
+
+  bool _isWindowExpiredForDate(DateTime date, int endHour) {
+    final now = _nowEat();
+    if (!_isSameDay(date, _todayLocal)) return false;
+    return now.hour >= endHour;
+  }
+
+  String? _firstAvailableWindowKey(DateTime date) {
+    for (final w in _timeWindows) {
+      if (!_isWindowExpiredForDate(date, w.endHour)) {
+        return w.key;
+      }
+    }
+    return null;
+  }
+
+  String _windowLabelForKey(String key) {
+    for (final w in _timeWindows) {
+      if (w.key == key) return w.label;
+    }
+    return key;
+  }
+
   @override
   void initState() {
     super.initState();
-    _selectedDate = widget.initialDate ?? DateTime.now();
+    final today = _todayLocal;
+    final maxDate = today.add(const Duration(days: _maxDaysAhead));
+    var initial = widget.initialDate != null
+        ? DateTime(
+            widget.initialDate!.year,
+            widget.initialDate!.month,
+            widget.initialDate!.day,
+          )
+        : today;
+    if (initial.isBefore(today)) initial = today;
+    if (initial.isAfter(maxDate)) initial = maxDate;
+
+    final firstToday = _firstAvailableWindowKey(initial);
+    if (firstToday == null && initial.isBefore(maxDate)) {
+      initial = initial.add(const Duration(days: 1));
+    }
+
+    _selectedDate = initial;
+    _selectedWindowKey =
+        _firstAvailableWindowKey(_selectedDate) ?? _timeWindows.first.key;
     _originCtrl = TextEditingController(
       text: widget.initialOrigin ?? 'Addis Ababa (Mercato)',
     );
@@ -81,17 +147,30 @@ class _RequestTripScreenState extends State<RequestTripScreen> {
     return widget.routes.first;
   }
 
-  Future<void> _pickDate() async {
-    final now = DateTime.now();
-    final picked = await showDatePicker(
-      context: context,
-      initialDate: _selectedDate,
-      firstDate: DateTime(now.year, now.month, now.day),
-      lastDate: now.add(const Duration(days: 90)),
-    );
-    if (picked != null && mounted) {
-      setState(() => _selectedDate = picked);
-    }
+  void _selectDate(DateTime date) {
+    final nextWindow = _firstAvailableWindowKey(date);
+    setState(() {
+      _selectedDate = date;
+      _error = null;
+      final current = _timeWindows.firstWhere(
+        (w) => w.key == _selectedWindowKey,
+        orElse: () => _timeWindows.first,
+      );
+      if (_isWindowExpiredForDate(date, current.endHour) && nextWindow != null) {
+        _selectedWindowKey = nextWindow;
+      }
+    });
+  }
+
+  String _formatShortDayLabel(DateTime dt, int offsetDays) {
+    const months = [
+      'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
+      'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec',
+    ];
+    final datePart = '${months[dt.month - 1]} ${dt.day}';
+    if (offsetDays == 0) return 'Today · $datePart';
+    if (offsetDays == 1) return 'Tomorrow · $datePart';
+    return datePart;
   }
 
   String _formatWindow(DateTime dt) {
@@ -99,13 +178,23 @@ class _RequestTripScreenState extends State<RequestTripScreen> {
       'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
       'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec',
     ];
-    final window = widget.timeLabel ?? '18:00 - 20:00';
-    return '${months[dt.month - 1]} ${dt.day}, ${dt.year} · $window';
+    return '${months[dt.month - 1]} ${dt.day}, ${dt.year} · ${_windowLabelForKey(_selectedWindowKey)} EAT';
   }
 
   Future<void> _submit() async {
     final s = widget.localeController.strings;
     final route = _selectedRoute ?? _matchRoute();
+
+    final currentWindow = _timeWindows.firstWhere(
+      (w) => w.key == _selectedWindowKey,
+      orElse: () => _timeWindows.first,
+    );
+    if (_isWindowExpiredForDate(_selectedDate, currentWindow.endHour)) {
+      setState(() {
+        _error = 'All 2-hour windows for today have passed. Please choose tomorrow or the next day.';
+      });
+      return;
+    }
 
     final service = widget.tripService;
     if (service == null || service.apiClient == null || route == null) {
@@ -130,6 +219,7 @@ class _RequestTripScreenState extends State<RequestTripScreen> {
       await service.createTripRequest(
         routeId: route.id,
         requestedDate: _selectedDate,
+        timeWindow: _selectedWindowKey,
         seatsRequested: _seatsNeeded,
       );
       if (!mounted) return;
@@ -275,38 +365,108 @@ class _RequestTripScreenState extends State<RequestTripScreen> {
                     ),
                   ),
                   const SizedBox(height: 14),
-                  _FieldLabel(s.preferredDateTimeWindow),
-                  const SizedBox(height: 6),
-                  InkWell(
-                    onTap: _pickDate,
-                    borderRadius: BorderRadius.circular(AppTheme.radiusControl),
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 15),
-                      decoration: BoxDecoration(
-                        color: AppTheme.surface,
-                        borderRadius: BorderRadius.circular(AppTheme.radiusControl),
-                        border: Border.all(color: AppTheme.borderSlate),
-                      ),
-                      child: Row(
-                        children: [
-                          const Icon(
-                            Icons.calendar_today_outlined,
-                            size: 18,
-                            color: AppTheme.inkSecondary,
+                  _FieldLabel('${s.preferredDateTimeWindow} (up to 2 days ahead)'),
+                  const SizedBox(height: 8),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: List.generate(_maxDaysAhead + 1, (offset) {
+                      final day = _todayLocal.add(Duration(days: offset));
+                      final isSelected = _isSameDay(day, _selectedDate);
+                      final allPassed = _firstAvailableWindowKey(day) == null;
+                      return ChoiceChip(
+                        label: Text(_formatShortDayLabel(day, offset)),
+                        selected: isSelected,
+                        onSelected: allPassed ? null : (_) => _selectDate(day),
+                        selectedColor:
+                            AppTheme.primaryTeal.withValues(alpha: 0.14),
+                        labelStyle: TextStyle(
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w700,
+                          color: allPassed
+                              ? AppTheme.inkMuted
+                              : (isSelected
+                                  ? AppTheme.primaryTeal
+                                  : AppTheme.inkSecondary),
+                        ),
+                        side: BorderSide(
+                          color: isSelected
+                              ? AppTheme.primaryTeal
+                              : AppTheme.borderSlate,
+                        ),
+                        showCheckmark: false,
+                      );
+                    }),
+                  ),
+                  const SizedBox(height: 12),
+                  const _FieldLabel('2-hour time window (EAT)'),
+                  const SizedBox(height: 8),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: _timeWindows.map((w) {
+                      final disabled =
+                          _isWindowExpiredForDate(_selectedDate, w.endHour);
+                      final isSelected =
+                          !disabled && _selectedWindowKey == w.key;
+                      return ChoiceChip(
+                        label: Text(
+                          w.label,
+                          style: AppTheme.tabular(
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w700,
+                            color: disabled
+                                ? AppTheme.inkMuted
+                                : (isSelected
+                                    ? AppTheme.primaryTeal
+                                    : AppTheme.inkSecondary),
                           ),
-                          const SizedBox(width: 10),
-                          Expanded(
-                            child: Text(
-                              _formatWindow(_selectedDate),
-                              style: AppTheme.tabular(
-                                fontSize: 14.5,
-                                fontWeight: FontWeight.w600,
-                                color: AppTheme.inkPrimary,
-                              ),
+                        ),
+                        selected: isSelected,
+                        onSelected: disabled
+                            ? null
+                            : (_) => setState(() {
+                                  _selectedWindowKey = w.key;
+                                  _error = null;
+                                }),
+                        selectedColor:
+                            AppTheme.primaryTeal.withValues(alpha: 0.14),
+                        side: BorderSide(
+                          color: isSelected
+                              ? AppTheme.primaryTeal
+                              : AppTheme.borderSlate,
+                        ),
+                        showCheckmark: false,
+                      );
+                    }).toList(),
+                  ),
+                  const SizedBox(height: 10),
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                    decoration: BoxDecoration(
+                      color: AppTheme.surface,
+                      borderRadius: BorderRadius.circular(AppTheme.radiusControl),
+                      border: Border.all(color: AppTheme.borderSlate),
+                    ),
+                    child: Row(
+                      children: [
+                        const Icon(
+                          Icons.schedule_rounded,
+                          size: 18,
+                          color: AppTheme.primaryTeal,
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Text(
+                            _formatWindow(_selectedDate),
+                            style: AppTheme.tabular(
+                              fontSize: 13.5,
+                              fontWeight: FontWeight.w700,
+                              color: AppTheme.inkPrimary,
                             ),
                           ),
-                        ],
-                      ),
+                        ),
+                      ],
                     ),
                   ),
                   const SizedBox(height: 14),
