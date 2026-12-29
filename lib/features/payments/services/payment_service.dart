@@ -177,6 +177,27 @@ class PaymentService {
     return PaymentStatusResult.fromJson(Map<String, dynamic>.from(data as Map));
   }
 
+  /// Dev/sandbox helper: completes the simulated USSD/push prompt by triggering
+  /// the backend's HMAC-signed webhook pipeline (`POST /api/payments/:txRef/simulate-confirm`).
+  Future<void> simulateUssdConfirm({
+    required String txRef,
+    required MobileMoneyProvider provider,
+    String decision = 'APPROVE',
+    String? pin,
+  }) async {
+    final client = apiClient;
+    if (client == null) return;
+
+    await client.post(
+      '/api/payments/$txRef/simulate-confirm',
+      body: {
+        'provider': provider.apiValue,
+        'decision': decision,
+        'pin': ?pin,
+      },
+    );
+  }
+
   Future<List<RefundItem>> fetchRefunds() async {
     final client = apiClient;
     if (client == null) return const [];
