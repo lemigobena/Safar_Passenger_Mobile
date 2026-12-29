@@ -44,8 +44,11 @@ class _SeeDemandScreenState extends State<SeeDemandScreen> {
     (key: '20-22', label: '20:00–22:00'),
   ];
 
+  String? _selectedOrigin; // null = Any
+  String? _selectedDestination; // null = Any
   String? _selectedDateEat; // null = all 3 days
   String? _selectedWindow; // null = all windows
+  List<RouteModel> _routes = const [];
   List<DemandSummaryModel> _items = const [];
   bool _loading = false;
   String? _error;
@@ -80,6 +83,45 @@ class _SeeDemandScreenState extends State<SeeDemandScreen> {
   @override
   void initState() {
     super.initState();
+    _routes = widget.routes;
+    _selectedOrigin = widget.initialOrigin?.trim().isNotEmpty == true
+        ? widget.initialOrigin!.trim()
+        : null;
+    _selectedDestination = widget.initialDestination?.trim().isNotEmpty == true
+        ? widget.initialDestination!.trim()
+        : null;
+    if (_routes.isEmpty && widget.tripService != null) {
+      _loadRoutes();
+    }
+    _load();
+  }
+
+  Future<void> _loadRoutes() async {
+    try {
+      final fetched = await widget.tripService?.fetchRoutes() ?? const [];
+      if (!mounted || fetched.isEmpty) return;
+      setState(() => _routes = fetched);
+    } catch (_) {
+      // Keep current filter state.
+    }
+  }
+
+  List<String> _cities({required bool isOrigin}) {
+    final set = _routes
+        .map((r) => (isOrigin ? r.origin : r.destination).trim())
+        .where((c) => c.isNotEmpty)
+        .toSet();
+    final current = isOrigin ? _selectedOrigin : _selectedDestination;
+    if (current != null && current.isNotEmpty) set.add(current);
+    return set.toList()..sort();
+  }
+
+  void _swapCorridor() {
+    setState(() {
+      final prev = _selectedOrigin;
+      _selectedOrigin = _selectedDestination;
+      _selectedDestination = prev;
+    });
     _load();
   }
 
@@ -103,12 +145,8 @@ class _SeeDemandScreenState extends State<SeeDemandScreen> {
       final res = await service.fetchDemandSummary(
         dateEat: _selectedDateEat,
         timeWindow: _selectedWindow,
-        origin: widget.initialOrigin?.trim().isNotEmpty == true
-            ? widget.initialOrigin
-            : null,
-        destination: widget.initialDestination?.trim().isNotEmpty == true
-            ? widget.initialDestination
-            : null,
+        origin: _selectedOrigin,
+        destination: _selectedDestination,
       );
       if (!mounted) return;
       setState(() => _items = res);
@@ -127,9 +165,9 @@ class _SeeDemandScreenState extends State<SeeDemandScreen> {
         builder: (_) => RequestTripScreen(
           localeController: widget.localeController,
           tripService: widget.tripService,
-          routes: widget.routes,
-          initialOrigin: item?.origin ?? widget.initialOrigin,
-          initialDestination: item?.destination ?? widget.initialDestination,
+          routes: _routes,
+          initialOrigin: item?.origin ?? _selectedOrigin,
+          initialDestination: item?.destination ?? _selectedDestination,
           initialDate: initialDate,
           timeLabel: item?.timeWindowKey,
         ),
@@ -165,18 +203,86 @@ class _SeeDemandScreenState extends State<SeeDemandScreen> {
               physics: const AlwaysScrollableScrollPhysics(),
               padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
               children: [
-                if ((widget.initialOrigin?.isNotEmpty ?? false) ||
-                    (widget.initialDestination?.isNotEmpty ?? false)) ...[
-                  Text(
-                    'Corridor: ${widget.initialOrigin?.isNotEmpty == true ? widget.initialOrigin : 'Any'} → ${widget.initialDestination?.isNotEmpty == true ? widget.initialDestination : 'Any'}',
-                    style: const TextStyle(
-                      fontSize: 13.5,
-                      fontWeight: FontWeight.w700,
-                      color: AppTheme.inkSecondary,
+                Row(
+                  children: [
+                    Expanded(
+                      child: DropdownButtonFormField<String?>(
+                        key: ValueKey('from-$_selectedOrigin'),
+                        initialValue: _selectedOrigin,
+                        isExpanded: true,
+                        decoration: const InputDecoration(
+                          labelText: 'From',
+                          isDense: true,
+                          contentPadding: EdgeInsets.symmetric(
+                            horizontal: 10,
+                            vertical: 10,
+                          ),
+                        ),
+                        items: [
+                          const DropdownMenuItem<String?>(
+                            value: null,
+                            child: Text('Any', overflow: TextOverflow.ellipsis),
+                          ),
+                          ..._cities(isOrigin: true).map(
+                            (city) => DropdownMenuItem<String?>(
+                              value: city,
+                              child:
+                                  Text(city, overflow: TextOverflow.ellipsis),
+                            ),
+                          ),
+                        ],
+                        onChanged: (val) {
+                          setState(() => _selectedOrigin = val);
+                          _load();
+                        },
+                      ),
                     ),
-                  ),
-                  const SizedBox(height: 10),
-                ],
+                    Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 4),
+                      child: IconButton(
+                        tooltip: 'Swap origin and destination',
+                        onPressed: _swapCorridor,
+                        icon: const Icon(
+                          Icons.swap_horiz_rounded,
+                          color: AppTheme.primaryTeal,
+                        ),
+                      ),
+                    ),
+                    Expanded(
+                      child: DropdownButtonFormField<String?>(
+                        key: ValueKey('to-$_selectedDestination'),
+                        initialValue: _selectedDestination,
+                        isExpanded: true,
+                        decoration: const InputDecoration(
+                          labelText: 'To',
+                          isDense: true,
+                          contentPadding: EdgeInsets.symmetric(
+                            horizontal: 10,
+                            vertical: 10,
+                          ),
+                        ),
+                        items: [
+                          const DropdownMenuItem<String?>(
+                            value: null,
+                            child: Text('Any', overflow: TextOverflow.ellipsis),
+                          ),
+                          ..._cities(isOrigin: false).map(
+                            (city) => DropdownMenuItem<String?>(
+                              value: city,
+                              child:
+                                  Text(city, overflow: TextOverflow.ellipsis),
+                            ),
+                          ),
+                        ],
+                        onChanged: (val) {
+                          setState(() => _selectedDestination = val);
+                          _load();
+                        },
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 12),
                 const Text(
                   'Day (next 2 days)',
                   style: TextStyle(
