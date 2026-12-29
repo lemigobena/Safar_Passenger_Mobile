@@ -176,6 +176,7 @@ class TripService {
   Future<TripRequestModel> createTripRequest({
     required String routeId,
     required DateTime requestedDate,
+    String? timeWindow,
     int seatsRequested = 1,
   }) async {
     final client = apiClient;
@@ -187,7 +188,10 @@ class TripService {
       '/api/passengers/trip-requests',
       body: {
         'routeId': routeId,
-        'requestedDate': requestedDate.toUtc().toIso8601String(),
+        'requestedDate': timeWindow != null
+            ? formatApiDate(requestedDate)
+            : requestedDate.toUtc().toIso8601String(),
+        'timeWindow': ?timeWindow,
         'seatsRequested': seatsRequested.clamp(1, 10),
         'channel': 'Mobile',
       },
