@@ -53,6 +53,9 @@ class _RequestTripScreenState extends State<RequestTripScreen> {
   late final TextEditingController _destinationCtrl;
   late DateTime _selectedDate;
   late String _selectedWindowKey;
+  List<RouteModel> _routes = const [];
+  String? _selectedOriginTerminal;
+  String? _selectedDestinationTerminal;
   int _seatsNeeded = 1;
   RouteModel? _selectedRoute;
   bool _isSubmitting = false;
@@ -123,12 +126,114 @@ class _RequestTripScreenState extends State<RequestTripScreen> {
     _selectedWindowKey = preselectedWindow ??
         _firstAvailableWindowKey(_selectedDate) ??
         _timeWindows.first.key;
+    _routes = widget.routes;
     _originCtrl = TextEditingController(
-      text: widget.initialOrigin ?? 'Addis Ababa (Mercato)',
+      text: widget.initialOrigin ?? 'Addis Ababa',
     );
     _destinationCtrl = TextEditingController(
       text: widget.initialDestination ?? 'Bahir Dar',
     );
+    _syncDefaultsFromRoutes();
+    if (_routes.isEmpty && widget.tripService != null) {
+      _loadRoutesIfNeeded();
+    }
+  }
+
+  Future<void> _loadRoutesIfNeeded() async {
+    try {
+      final fetched = await widget.tripService?.fetchRoutes() ?? const [];
+      if (!mounted || fetched.isEmpty) return;
+      setState(() {
+        _routes = fetched;
+        _syncDefaultsFromRoutes();
+      });
+    } catch (_) {
+      // Keep offline text-field fallback.
+    }
+  }
+
+  String _normalizeCity(String raw) {
+    final idx = raw.indexOf('(');
+    return (idx > 0 ? raw.substring(0, idx) : raw).trim();
+  }
+
+  List<String> _cities({required bool isOrigin}) {
+    final set = _routes
+        .map((r) => (isOrigin ? r.origin : r.destination).trim())
+        .where((c) => c.isNotEmpty)
+        .toSet()
+        .toList()
+      ..sort();
+    return set;
+  }
+
+  List<String> _terminalsForCity(String cityValue, {required bool isOrigin}) {
+    final city = _normalizeCity(cityValue).toLowerCase();
+    if (city.isEmpty) return const [];
+    final set = <String>{};
+    for (final r in _routes) {
+      final rCity = (isOrigin ? r.origin : r.destination).trim().toLowerCase();
+      final station =
+          (isOrigin ? r.originStationName : r.destinationStationName).trim();
+      if (rCity == city && station.isNotEmpty) {
+        set.add(station);
+      }
+    }
+    return set.toList()..sort();
+  }
+
+  String _shortTerminalLabel(String fullName) {
+    final stripped = fullName
+        .replaceFirst(RegExp(r'\s+(Bus\s+)?Terminal$', caseSensitive: false), '')
+        .trim();
+    return stripped.isNotEmpty ? stripped : fullName;
+  }
+
+  void _syncDefaultsFromRoutes() {
+    if (_routes.isEmpty) {
+      _selectedRoute = null;
+      return;
+    }
+
+    final originCity = _normalizeCity(_originCtrl.text);
+    final destCity = _normalizeCity(_destinationCtrl.text);
+
+    // Preserve explicit terminal hint from parenthesized origin like "Addis Ababa (Mercato)".
+    final hintMatch = RegExp(r'\(([^)]+)\)').firstMatch(_originCtrl.text);
+    final originHint = hintMatch?.group(1)?.trim().toLowerCase();
+
+    final originCities = _cities(isOrigin: true);
+    if (!originCities.any((c) => c.toLowerCase() == originCity.toLowerCase()) &&
+        originCities.isNotEmpty) {
+      _originCtrl.text = originCities.first;
+    }
+    final destCities = _cities(isOrigin: false);
+    if (!destCities.any((c) => c.toLowerCase() == destCity.toLowerCase()) &&
+        destCities.isNotEmpty) {
+      _destinationCtrl.text = destCities.first;
+    }
+
+    final originTerminals =
+        _terminalsForCity(_originCtrl.text, isOrigin: true);
+    if (_selectedOriginTerminal == null ||
+        !originTerminals.contains(_selectedOriginTerminal)) {
+      _selectedOriginTerminal = originHint != null
+          ? originTerminals.cast<String?>().firstWhere(
+                (t) => t != null && t.toLowerCase().contains(originHint),
+                orElse: () =>
+                    originTerminals.isNotEmpty ? originTerminals.first : null,
+              )
+          : (originTerminals.isNotEmpty ? originTerminals.first : null);
+    }
+
+    final destTerminals =
+        _terminalsForCity(_destinationCtrl.text, isOrigin: false);
+    if (_selectedDestinationTerminal == null ||
+        !destTerminals.contains(_selectedDestinationTerminal)) {
+      _selectedDestinationTerminal =
+          destTerminals.isNotEmpty ? destTerminals.first : null;
+    }
+
     _selectedRoute = _matchRoute();
   }
 
@@ -140,19 +245,26 @@ class _RequestTripScreenState extends State<RequestTripScreen> {
   }
 
   RouteModel? _matchRoute() {
-    if (widget.routes.isEmpty) return null;
-    final o = _originCtrl.text.trim().toLowerCase();
-    final d = _destinationCtrl.text.trim().toLowerCase();
-    for (final r in widget.routes) {
-      final originMatch = o.isEmpty ||
-          o.contains(r.origin.toLowerCase()) ||
-          r.origin.toLowerCase().contains(o);
-      final destMatch = d.isEmpty ||
-          d.contains(r.destination.toLowerCase()) ||
-          r.destination.toLowerCase().contains(d);
-      if (originMatch && destMatch) return r;
+    if (_routes.isEmpty) return null;
+    final o = _normalizeCity(_originCtrl.text).toLowerCase();
+    final d = _normalizeCity(_destinationCtrl.text).toLowerCase();
+    final ot = _selectedOriginTerminal?.trim().toLowerCase();
+    final dt = _selectedDestinationTerminal?.trim().toLowerCase();
+
+    for (final r in _routes) {
+      final originCityOk = r.origin.trim().toLowerCase() == o;
+      final destCityOk = r.destination.trim().toLowerCase() == d;
+      final originTermOk = ot == null ||
+          ot.isEmpty ||
+          r.originStationName.trim().toLowerCase() == ot;
+      final destTermOk = dt == null ||
+          dt.isEmpty ||
+          r.destinationStationName.trim().toLowerCase() == dt;
+      if (originCityOk && destCityOk && originTermOk && destTermOk) {
+        return r;
+      }
     }
-    return widget.routes.first;
+    return null;
   }
 
   void _selectDate(DateTime date) {
@@ -205,7 +317,7 @@ class _RequestTripScreenState extends State<RequestTripScreen> {
     }
 
     final service = widget.tripService;
-    if (service == null || service.apiClient == null || route == null) {
+    if (service == null || service.apiClient == null) {
       setState(() {
         _submitted = true;
         _error = null;
@@ -215,6 +327,13 @@ class _RequestTripScreenState extends State<RequestTripScreen> {
           SnackBar(content: Text(s.tripRequestSubmitted)),
         );
       }
+      return;
+    }
+
+    if (route == null) {
+      setState(() {
+        _error = 'No active route found for the selected terminals. Please choose another terminal or city.';
+      });
       return;
     }
 
@@ -353,25 +472,225 @@ class _RequestTripScreenState extends State<RequestTripScreen> {
                     ),
                     const SizedBox(height: 14),
                   ],
-                  _FieldLabel(s.originStation),
-                  const SizedBox(height: 6),
-                  TextField(
-                    controller: _originCtrl,
-                    onChanged: (_) => setState(() => _selectedRoute = _matchRoute()),
-                    decoration: const InputDecoration(
-                      prefixIcon: Icon(Icons.trip_origin_rounded, size: 18),
+                  if (_routes.isNotEmpty) ...[
+                    _FieldLabel(s.originStation),
+                    const SizedBox(height: 6),
+                    DropdownButtonFormField<String>(
+                      initialValue: _cities(isOrigin: true).firstWhere(
+                        (c) =>
+                            c.toLowerCase() ==
+                            _normalizeCity(_originCtrl.text).toLowerCase(),
+                        orElse: () => _cities(isOrigin: true).first,
+                      ),
+                      items: _cities(isOrigin: true)
+                          .map(
+                            (city) => DropdownMenuItem(
+                              value: city,
+                              child: Text(city),
+                            ),
+                          )
+                          .toList(),
+                      decoration: const InputDecoration(
+                        prefixIcon: Icon(Icons.trip_origin_rounded, size: 18),
+                      ),
+                      onChanged: (city) {
+                        if (city == null) return;
+                        setState(() {
+                          _originCtrl.text = city;
+                          final terms =
+                              _terminalsForCity(city, isOrigin: true);
+                          _selectedOriginTerminal =
+                              terms.isNotEmpty ? terms.first : null;
+                          _selectedRoute = _matchRoute();
+                          _error = null;
+                        });
+                      },
                     ),
-                  ),
-                  const SizedBox(height: 14),
-                  _FieldLabel(s.destination),
-                  const SizedBox(height: 6),
-                  TextField(
-                    controller: _destinationCtrl,
-                    onChanged: (_) => setState(() => _selectedRoute = _matchRoute()),
-                    decoration: const InputDecoration(
-                      prefixIcon: Icon(Icons.location_on_outlined, size: 19),
+                    if (_terminalsForCity(_originCtrl.text, isOrigin: true)
+                            .length >=
+                        2) ...[
+                      const SizedBox(height: 8),
+                      const _FieldLabel('Origin terminal'),
+                      const SizedBox(height: 6),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        children:
+                            _terminalsForCity(_originCtrl.text, isOrigin: true)
+                                .map((term) {
+                          final isSelected = _selectedOriginTerminal == term;
+                          return ChoiceChip(
+                            label: Text(
+                              _shortTerminalLabel(term),
+                              style: TextStyle(
+                                fontSize: 12.5,
+                                fontWeight: FontWeight.w700,
+                                color: isSelected
+                                    ? AppTheme.primaryTeal
+                                    : AppTheme.inkSecondary,
+                              ),
+                            ),
+                            selected: isSelected,
+                            onSelected: (_) => setState(() {
+                              _selectedOriginTerminal = term;
+                              _selectedRoute = _matchRoute();
+                              _error = null;
+                            }),
+                            selectedColor:
+                                AppTheme.primaryTeal.withValues(alpha: 0.14),
+                            side: BorderSide(
+                              color: isSelected
+                                  ? AppTheme.primaryTeal
+                                  : AppTheme.borderSlate,
+                            ),
+                            showCheckmark: false,
+                          );
+                        }).toList(),
+                      ),
+                    ],
+                    const SizedBox(height: 14),
+                    _FieldLabel(s.destination),
+                    const SizedBox(height: 6),
+                    DropdownButtonFormField<String>(
+                      initialValue: _cities(isOrigin: false).firstWhere(
+                        (c) =>
+                            c.toLowerCase() ==
+                            _normalizeCity(_destinationCtrl.text).toLowerCase(),
+                        orElse: () => _cities(isOrigin: false).first,
+                      ),
+                      items: _cities(isOrigin: false)
+                          .map(
+                            (city) => DropdownMenuItem(
+                              value: city,
+                              child: Text(city),
+                            ),
+                          )
+                          .toList(),
+                      decoration: const InputDecoration(
+                        prefixIcon:
+                            Icon(Icons.location_on_outlined, size: 19),
+                      ),
+                      onChanged: (city) {
+                        if (city == null) return;
+                        setState(() {
+                          _destinationCtrl.text = city;
+                          final terms =
+                              _terminalsForCity(city, isOrigin: false);
+                          _selectedDestinationTerminal =
+                              terms.isNotEmpty ? terms.first : null;
+                          _selectedRoute = _matchRoute();
+                          _error = null;
+                        });
+                      },
                     ),
-                  ),
+                    if (_terminalsForCity(_destinationCtrl.text,
+                                isOrigin: false)
+                            .length >=
+                        2) ...[
+                      const SizedBox(height: 8),
+                      const _FieldLabel('Destination terminal'),
+                      const SizedBox(height: 6),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        children: _terminalsForCity(_destinationCtrl.text,
+                                isOrigin: false)
+                            .map((term) {
+                          final isSelected =
+                              _selectedDestinationTerminal == term;
+                          return ChoiceChip(
+                            label: Text(
+                              _shortTerminalLabel(term),
+                              style: TextStyle(
+                                fontSize: 12.5,
+                                fontWeight: FontWeight.w700,
+                                color: isSelected
+                                    ? AppTheme.primaryTeal
+                                    : AppTheme.inkSecondary,
+                              ),
+                            ),
+                            selected: isSelected,
+                            onSelected: (_) => setState(() {
+                              _selectedDestinationTerminal = term;
+                              _selectedRoute = _matchRoute();
+                              _error = null;
+                            }),
+                            selectedColor:
+                                AppTheme.primaryTeal.withValues(alpha: 0.14),
+                            side: BorderSide(
+                              color: isSelected
+                                  ? AppTheme.primaryTeal
+                                  : AppTheme.borderSlate,
+                            ),
+                            showCheckmark: false,
+                          );
+                        }).toList(),
+                      ),
+                    ],
+                    const SizedBox(height: 10),
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 12, vertical: 10),
+                      decoration: BoxDecoration(
+                        color: _selectedRoute != null
+                            ? AppTheme.tealSoft.withValues(alpha: 0.45)
+                            : AppTheme.dangerBg,
+                        borderRadius:
+                            BorderRadius.circular(AppTheme.radiusControl),
+                      ),
+                      child: Row(
+                        children: [
+                          Icon(
+                            _selectedRoute != null
+                                ? Icons.route_outlined
+                                : Icons.error_outline_rounded,
+                            size: 17,
+                            color: _selectedRoute != null
+                                ? AppTheme.primaryTeal
+                                : AppTheme.dangerInk,
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              _selectedRoute != null
+                                  ? '${_selectedRoute!.originStationName} → ${_selectedRoute!.destinationStationName} · ${_selectedRoute!.officialFareEtb} ETB'
+                                  : 'No active route for this terminal pair.',
+                              style: AppTheme.tabular(
+                                fontSize: 12.5,
+                                fontWeight: FontWeight.w700,
+                                color: _selectedRoute != null
+                                    ? AppTheme.primaryTeal
+                                    : AppTheme.dangerInk,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ] else ...[
+                    _FieldLabel(s.originStation),
+                    const SizedBox(height: 6),
+                    TextField(
+                      controller: _originCtrl,
+                      onChanged: (_) =>
+                          setState(() => _selectedRoute = _matchRoute()),
+                      decoration: const InputDecoration(
+                        prefixIcon: Icon(Icons.trip_origin_rounded, size: 18),
+                      ),
+                    ),
+                    const SizedBox(height: 14),
+                    _FieldLabel(s.destination),
+                    const SizedBox(height: 6),
+                    TextField(
+                      controller: _destinationCtrl,
+                      onChanged: (_) =>
+                          setState(() => _selectedRoute = _matchRoute()),
+                      decoration: const InputDecoration(
+                        prefixIcon:
+                            Icon(Icons.location_on_outlined, size: 19),
+                      ),
+                    ),
+                  ],
                   const SizedBox(height: 14),
                   _FieldLabel('${s.preferredDateTimeWindow} (up to 2 days ahead)'),
                   const SizedBox(height: 8),
