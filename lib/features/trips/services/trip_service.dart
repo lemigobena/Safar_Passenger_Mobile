@@ -247,6 +247,19 @@ class TripService {
         .toList();
   }
 
+  Future<List<DemandNotificationModel>> fetchNotifications() async {
+    final client = apiClient;
+    if (client == null) return const [];
+    final data = await client.get('/api/passengers/notifications');
+    final list = data is List
+        ? data
+        : (data is Map && data['items'] is List ? data['items'] as List : const []);
+    return list
+        .whereType<Map>()
+        .map((e) => DemandNotificationModel.fromJson(Map<String, dynamic>.from(e)))
+        .toList();
+  }
+
   Future<UssdResponse> sendUssdInput({
     required String sessionId,
     String? phoneNumber,

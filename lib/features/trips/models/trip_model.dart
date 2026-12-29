@@ -265,6 +265,52 @@ class DemandSummaryModel {
   }
 }
 
+/// FIFO demand-match notification returned by `GET /api/passengers/notifications`.
+class DemandNotificationModel {
+  final String id;
+  final String tripId;
+  final String origin;
+  final String destination;
+  final String dateEat;
+  final String timeWindowLabel;
+  final int fareEtb;
+  final int fifoPosition;
+  final int seatsRequested;
+  final String message;
+  final DateTime? sentAt;
+
+  const DemandNotificationModel({
+    required this.id,
+    required this.tripId,
+    required this.origin,
+    required this.destination,
+    required this.dateEat,
+    this.timeWindowLabel = '',
+    this.fareEtb = 0,
+    required this.fifoPosition,
+    this.seatsRequested = 1,
+    required this.message,
+    this.sentAt,
+  });
+
+  factory DemandNotificationModel.fromJson(Map<String, dynamic> json) {
+    final tw = json['timeWindow'] as Map?;
+    return DemandNotificationModel(
+      id: (json['id'] ?? '').toString(),
+      tripId: (json['tripId'] ?? '').toString(),
+      origin: (json['origin'] ?? '').toString(),
+      destination: (json['destination'] ?? '').toString(),
+      dateEat: (json['dateEat'] ?? '').toString(),
+      timeWindowLabel: (tw?['label'] ?? '').toString(),
+      fareEtb: _toInt(json['fareEtb']),
+      fifoPosition: _toInt(json['fifoPosition']),
+      seatsRequested: _toInt(json['seatsRequested'], fallback: 1),
+      message: (json['message'] ?? '').toString(),
+      sentAt: DateTime.tryParse((json['sentAt'] ?? '').toString()),
+    );
+  }
+}
+
 int _toInt(dynamic value, {int fallback = 0}) {
   if (value is int) return value;
   if (value is num) return value.round();
