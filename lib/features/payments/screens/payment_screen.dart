@@ -142,6 +142,7 @@ class _PaymentScreenState extends State<PaymentScreen> {
         _polling = true;
       });
       _startPolling(init.txRef);
+      await _showSimulatedUssdPrompt(init.txRef);
     } on GoneException {
       if (!mounted) return;
       setState(() => _submitting = false);
@@ -231,6 +232,180 @@ class _PaymentScreenState extends State<PaymentScreen> {
         // Keep polling gracefully on transient hiccups.
       }
     });
+  }
+
+  Future<void> _showSimulatedUssdPrompt(String txRef) async {
+    final service = widget.paymentService;
+    if (service == null || service.apiClient == null || !mounted) return;
+
+    final pinCtrl = TextEditingController();
+    String? dialogError;
+    bool busy = false;
+    final providerLabel = _provider.displayName;
+
+    try {
+      await showDialog<void>(
+        context: context,
+        barrierDismissible: true,
+        builder: (dialogCtx) => StatefulBuilder(
+          builder: (ctx, setDialogState) {
+            Future<void> submitDecision(String decision) async {
+              final pin = pinCtrl.text.trim();
+              if (decision == 'APPROVE' &&
+                  !RegExp(r'^\d{4,6}$').hasMatch(pin)) {
+                setDialogState(() {
+                  dialogError = 'Enter a 4–6 digit simulated PIN.';
+                });
+                return;
+              }
+
+              setDialogState(() {
+                busy = true;
+                dialogError = null;
+              });
+
+              try {
+                await service.simulateUssdConfirm(
+                  txRef: txRef,
+                  provider: _provider,
+                  decision: decision,
+                  pin: decision == 'APPROVE' ? pin : null,
+                );
+                if (ctx.mounted) Navigator.of(ctx).pop();
+                if (mounted) {
+                  await _checkStatusOnce(txRef);
+                }
+              } on ApiException catch (e) {
+                if (ctx.mounted) {
+                  setDialogState(() {
+                    busy = false;
+                    dialogError = e.message;
+                  });
+                }
+              }
+            }
+
+            return AlertDialog(
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(16),
+              ),
+              titlePadding: const EdgeInsets.fromLTRB(20, 18, 20, 0),
+              contentPadding: const EdgeInsets.fromLTRB(20, 12, 20, 8),
+              title: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Container(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                    decoration: BoxDecoration(
+                      color: AppTheme.amberSoft,
+                      borderRadius: BorderRadius.circular(999),
+                    ),
+                    child: const Text(
+                      'SIMULATED USSD PUSH',
+                      style: TextStyle(
+                        fontSize: 10.5,
+                        fontWeight: FontWeight.w800,
+                        letterSpacing: 0.4,
+                        color: AppTheme.amberInk,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  Text(
+                    '$providerLabel Payment Request',
+                    style: const TextStyle(
+                      fontSize: 17,
+                      fontWeight: FontWeight.w800,
+                      color: AppTheme.inkPrimary,
+                    ),
+                  ),
+                ],
+              ),
+              content: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'Pay ${widget.trip.fareEtb} ETB to SAFAR Intercity for seat S${widget.hold.seatNo}?',
+                    style: const TextStyle(
+                      fontSize: 13.5,
+                      color: AppTheme.inkPrimary,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  Text(
+                    'Ref: $txRef',
+                    style: AppTheme.tabular(
+                      fontSize: 12,
+                      color: AppTheme.inkSecondary,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  const SizedBox(height: 14),
+                  TextField(
+                    controller: pinCtrl,
+                    obscureText: true,
+                    maxLength: 6,
+                    keyboardType: TextInputType.number,
+                    decoration: const InputDecoration(
+                      labelText: 'Enter simulated PIN (4–6 digits)',
+                      hintText: '1234',
+                      counterText: '',
+                    ),
+                  ),
+                  if (dialogError != null) ...[
+                    const SizedBox(height: 8),
+                    Text(
+                      dialogError!,
+                      style: const TextStyle(
+                        color: AppTheme.dangerInk,
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+              actions: [
+                TextButton(
+                  onPressed: busy ? null : () => submitDecision('DECLINE'),
+                  child: const Text(
+                    'Decline',
+                    style: TextStyle(
+                      color: AppTheme.dangerInk,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ),
+                FilledButton(
+                  onPressed: busy ? null : () => submitDecision('APPROVE'),
+                  style: FilledButton.styleFrom(
+                    backgroundColor: AppTheme.primaryTeal,
+                  ),
+                  child: busy
+                      ? const SizedBox(
+                          width: 16,
+                          height: 16,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2,
+                            color: Colors.white,
+                          ),
+                        )
+                      : const Text(
+                          'Confirm & Pay',
+                          style: TextStyle(fontWeight: FontWeight.w700),
+                        ),
+                ),
+              ],
+            );
+          },
+        ),
+      );
+    } finally {
+      pinCtrl.dispose();
+    }
   }
 
   @override
@@ -408,29 +583,57 @@ class _PaymentScreenState extends State<PaymentScreen> {
                               BorderRadius.circular(AppTheme.radiusControl),
                           border: Border.all(color: AppTheme.primaryTeal),
                         ),
-                        child: Row(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            const SizedBox(
-                              width: 18,
-                              height: 18,
-                              child: CircularProgressIndicator(
-                                strokeWidth: 2.2,
-                                valueColor: AlwaysStoppedAnimation<Color>(
-                                  AppTheme.primaryTeal,
+                            Row(
+                              children: [
+                                const SizedBox(
+                                  width: 18,
+                                  height: 18,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2.2,
+                                    valueColor: AlwaysStoppedAnimation<Color>(
+                                      AppTheme.primaryTeal,
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(width: 12),
+                                Expanded(
+                                  child: Text(
+                                    '${s.awaitingPayment}${_pendingTxRef != null ? '\nRef: $_pendingTxRef' : ''}',
+                                    style: const TextStyle(
+                                      fontSize: 13,
+                                      fontWeight: FontWeight.w700,
+                                      color: AppTheme.primaryTeal,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                            if (_pendingTxRef != null) ...[
+                              const SizedBox(height: 8),
+                              Align(
+                                alignment: Alignment.centerRight,
+                                child: TextButton.icon(
+                                  onPressed: () =>
+                                      _showSimulatedUssdPrompt(_pendingTxRef!),
+                                  icon: const Icon(Icons.phonelink_ring_rounded,
+                                      size: 16),
+                                  label: const Text(
+                                    'Open USSD Prompt',
+                                    style: TextStyle(
+                                      fontSize: 12.5,
+                                      fontWeight: FontWeight.w700,
+                                    ),
+                                  ),
+                                  style: TextButton.styleFrom(
+                                    foregroundColor: AppTheme.primaryTeal,
+                                    visualDensity: VisualDensity.compact,
+                                  ),
                                 ),
                               ),
-                            ),
-                            const SizedBox(width: 12),
-                            Expanded(
-                              child: Text(
-                                '${s.awaitingPayment}${_pendingTxRef != null ? '\nRef: $_pendingTxRef' : ''}',
-                                style: const TextStyle(
-                                  fontSize: 13,
-                                  fontWeight: FontWeight.w700,
-                                  color: AppTheme.primaryTeal,
-                                ),
-                              ),
-                            ),
+                            ],
                           ],
                         ),
                       ),
