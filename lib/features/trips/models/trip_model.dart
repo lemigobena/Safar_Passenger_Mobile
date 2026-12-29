@@ -216,6 +216,55 @@ class TripRequestModel {
   }
 }
 
+/// Aggregated anonymized demand bucket returned by `GET /api/passengers/demand`.
+class DemandSummaryModel {
+  final String routeId;
+  final String origin;
+  final String destination;
+  final String originStationName;
+  final String destinationStationName;
+  final int fareEtb;
+  final String dateEat;
+  final String timeWindowKey;
+  final String timeWindowLabel;
+  final int requestCount;
+  final int totalSeatsRequested;
+
+  const DemandSummaryModel({
+    required this.routeId,
+    required this.origin,
+    required this.destination,
+    this.originStationName = '',
+    this.destinationStationName = '',
+    this.fareEtb = 0,
+    required this.dateEat,
+    required this.timeWindowKey,
+    required this.timeWindowLabel,
+    required this.requestCount,
+    required this.totalSeatsRequested,
+  });
+
+  factory DemandSummaryModel.fromJson(Map<String, dynamic> json) {
+    final originStation = json['originStation'] as Map?;
+    final destStation = json['destinationStation'] as Map?;
+    final timeWindow = json['timeWindow'] as Map?;
+    return DemandSummaryModel(
+      routeId: (json['routeId'] ?? '').toString(),
+      origin: (json['origin'] ?? originStation?['city'] ?? '').toString(),
+      destination:
+          (json['destination'] ?? destStation?['city'] ?? '').toString(),
+      originStationName: (originStation?['name'] ?? '').toString(),
+      destinationStationName: (destStation?['name'] ?? '').toString(),
+      fareEtb: _toInt(json['fareEtb']),
+      dateEat: (json['dateEat'] ?? '').toString(),
+      timeWindowKey: (timeWindow?['key'] ?? '').toString(),
+      timeWindowLabel: (timeWindow?['label'] ?? '').toString(),
+      requestCount: _toInt(json['requestCount']),
+      totalSeatsRequested: _toInt(json['totalSeatsRequested']),
+    );
+  }
+}
+
 int _toInt(dynamic value, {int fallback = 0}) {
   if (value is int) return value;
   if (value is num) return value.round();

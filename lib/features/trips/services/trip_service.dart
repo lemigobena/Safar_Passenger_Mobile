@@ -219,6 +219,34 @@ class TripService {
         .toList();
   }
 
+  Future<List<DemandSummaryModel>> fetchDemandSummary({
+    String? routeId,
+    String? dateEat,
+    String? timeWindow,
+    String? origin,
+    String? destination,
+  }) async {
+    final client = apiClient;
+    if (client == null) return const [];
+    final data = await client.get(
+      '/api/passengers/demand',
+      query: {
+        'routeId': routeId?.trim(),
+        'date': dateEat?.trim(),
+        'timeWindow': timeWindow?.trim(),
+        'origin': origin?.trim(),
+        'destination': destination?.trim(),
+      },
+    );
+    final list = data is List
+        ? data
+        : (data is Map && data['items'] is List ? data['items'] as List : const []);
+    return list
+        .whereType<Map>()
+        .map((e) => DemandSummaryModel.fromJson(Map<String, dynamic>.from(e)))
+        .toList();
+  }
+
   Future<UssdResponse> sendUssdInput({
     required String sessionId,
     String? phoneNumber,
